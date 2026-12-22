@@ -5,3 +5,4 @@ crop-rows.webp    - "Beautiful green lettuce field", noira_photography  https://
 leaf-lettuce.webp - "Lettuce Leaves", Alfonso Cenname                   https://unsplash.com/photos/closeup-photo-of-green-lettuce-5R2JmImJa30
 leaf-macro.webp   - "Leaf texture in macro", Vadim Gromov               https://unsplash.com/photos/8XFcmzA4WO8
 leafy-plant.webp  - "a close up of a green plant with leaves", Anna Evans https://unsplash.com/photos/a-close-up-of-a-green-plant-with-leaves-QYhfEklkv9w
+field-sky-m.webp  - the same photo as field-sky.webp, smaller for phones

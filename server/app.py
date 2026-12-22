@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+import gzip
+import hashlib
 import hmac
 import io
 import json
@@ -450,6 +452,14 @@ def bot_only(request: Request):
         raise HTTPException(403, "The bot routes need the BOT_KEY secret.")
 
 
+def _warm_weather():
+    """Fetch the forecast at start-up, so the first visitor doesn't wait for it."""
+    try:
+        _hourly_weather(*_plots_centre())
+    except Exception as e:
+        print("[health] weather warm-up skipped:", e)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     hub.loop = asyncio.get_running_loop()
@@ -461,6 +471,7 @@ async def lifespan(app: FastAPI):
         print(f"[warehouse] {warehouse.count():,} readings stored · daily backup: {warehouse.backup().name}")
     except Exception as e:
         print("[warehouse] backfill/backup skipped:", e)
+    threading.Thread(target=_warm_weather, daemon=True).start()
     gsheets.start_auto_sync()
     g = gsheets.status()
     print(f"[gsheets] {'connected' + (', auto-sync on' if g['auto'] else '') if g['connected'] else 'not connected (History tab > Google Sheets)'}")
@@ -524,9 +535,23 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 app.mount("/samples", StaticFiles(directory=SAMPLES), name="samples")
 
 
+_PAGE: dict = {}
+
+
 @app.get("/")
-def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})   # always serve the newest page
+def index(request: Request):
+    """The page, compressed once per version. Browsers check for a new one each time (ETag), and get a short 304 if not."""
+    f = STATIC / "index.html"
+    m = f.stat().st_mtime_ns
+    if _PAGE.get("m") != m:
+        raw = f.read_bytes()
+        _PAGE.update(m=m, raw=raw, gz=gzip.compress(raw, 9), etag=f'W/"{hashlib.sha256(raw).hexdigest()[:20]}"')
+    head = {"Cache-Control": "no-cache", "ETag": _PAGE["etag"], "Vary": "Accept-Encoding"}
+    if _PAGE["etag"].removeprefix("W/") in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=head)
+    gz = "gzip" in request.headers.get("accept-encoding", "")
+    return Response(_PAGE["gz"] if gz else _PAGE["raw"], media_type="text/html; charset=utf-8",
+                    headers={**head, **({"Content-Encoding": "gzip"} if gz else {})})
 
 
 @app.get("/sw.js")
@@ -1255,6 +1280,8 @@ from agrisense import fieldbook, i18n, risk  # noqa: E402
 
 WX_CACHE: dict = {}
 WX_DIR = ROOT / "data" / "raw" / "weather_cache"
+WX_BUSY: set = set()
+WX_LOCK = threading.Lock()
 
 
 def _hourly_weather(lat: float, lon: float, scenario: str | None = None) -> tuple[list[dict], str, datetime]:
@@ -1267,6 +1294,19 @@ def _hourly_weather(lat: float, lon: float, scenario: str | None = None) -> tupl
     hit = WX_CACHE.get(key)
     if hit and time.time() - hit[0] < 3600:
         return hit[1], hit[2], hit[3]
+    if hit and time.time() - hit[0] < 3 * 3600 and hit[2].startswith("Open-Meteo (live)"):
+        if key not in WX_BUSY:                 # up to 3 h old: answer now, fetch the new forecast behind it
+            WX_BUSY.add(key)
+            threading.Thread(target=_fetch_weather, args=(lat, lon, key), daemon=True).start()
+        return hit[1], hit[2], hit[3]
+    with WX_LOCK:                              # two screens asking at once share one download
+        hit = WX_CACHE.get(key)
+        if hit and time.time() - hit[0] < 3600:
+            return hit[1], hit[2], hit[3]
+        return _fetch_weather(lat, lon, key)
+
+
+def _fetch_weather(lat: float, lon: float, key: str) -> tuple[list[dict], str, datetime]:
     disk = WX_DIR / f"hourly_{key.replace(',', '_')}.json"
     try:
         import urllib.request
@@ -1292,6 +1332,7 @@ def _hourly_weather(lat: float, lon: float, scenario: str | None = None) -> tupl
         hist = warehouse.hourly_means(72, source="arduino")
         out = (hist, "Field sensor history only (no forecast)" if hist else "No weather data (offline and no sensor history)", datetime.now())
     WX_CACHE[key] = (time.time(), *out)
+    WX_BUSY.discard(key)
     return out
 
 
@@ -1663,6 +1704,17 @@ def health_map(days: int = 14):
 @app.get("/api/health/followups")
 def health_followups():
     return fieldbook.followups_due()
+
+
+@app.get("/api/boot")
+def boot():
+    """What Today, Check and Plots need at start-up, in one answer instead of five."""
+    return dict(meta=health_meta(), plots=plots_list(), map=health_map(), followups=health_followups(), warnings=health_warnings())
+
+
+@app.get("/api/boot/weather")
+def boot_weather():
+    return dict(plan=health_plan(), outlook=health_outlook())
 
 
 @app.get("/api/lan")

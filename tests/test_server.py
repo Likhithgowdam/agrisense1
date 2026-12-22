@@ -156,7 +156,18 @@ def test_wrong_passwords_are_limited(client):
 def test_cache_headers(client):
     assert "max-age=604800" in client.get("/static/photos/field-sky.webp").headers["cache-control"]
     assert "max-age=3600" in client.get("/static/manifest.webmanifest").headers["cache-control"]
-    assert "no-store" in client.get("/").headers["cache-control"]
+    page = client.get("/")
+    assert "no-cache" in page.headers["cache-control"]                       # always checked for a newer version...
+    again = client.get("/", headers={"If-None-Match": page.headers["etag"]})
+    assert again.status_code == 304 and not again.content                    # ...and not sent again when it is the same
+
+
+def test_boot_matches_the_separate_answers(client):
+    b = client.get("/api/boot").json()
+    for key, url in {"meta": "/api/health/meta", "plots": "/api/plots", "map": "/api/health/map",
+                     "followups": "/api/health/followups", "warnings": "/api/health/warnings"}.items():
+        assert b[key] == client.get(url).json(), key
+    assert set(client.get("/api/boot/weather").json()) == {"plan", "outlook"}
 
 
 def test_bot_routes_need_a_key_online(client, monkeypatch):
