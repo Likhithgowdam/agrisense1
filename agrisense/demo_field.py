@@ -6,7 +6,6 @@ with scenario weather, so everything on the map comes from the same code path a 
 """
 from __future__ import annotations
 
-import io
 import random
 from datetime import date, datetime, timedelta
 

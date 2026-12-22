@@ -33,3 +33,8 @@ data/telegram*.json
 *.bat
 *.apk
 *.aab
+tests
+docs/*.pptx
+docs/screenshots
+models/leaf_yolo_lab.onnx
+render.yaml

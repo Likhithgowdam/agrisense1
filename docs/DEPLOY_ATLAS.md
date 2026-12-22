@@ -33,6 +33,8 @@ The live sensor log (every 2 seconds from the Arduino) stays in the laptop's SQL
 | `MONGODB_URI` | the link from step 1.5 |
 | `ADMIN_PASSWORD` | a password of at least 8 characters for the admin (user name `admin`) |
 
+Only if the Telegram workflow (n8n) should use the online server: add `BOT_KEY` with a long random value on Render, and send the same value as an `X-Bot-Key` header from the n8n HTTP nodes. Without it the bot routes stay closed online.
+
 4. **Deploy Blueprint**. Later changes to the values: the service's **Environment** page.
 
 If the log says `Username and password must be escaped`, the database password contains `@`, `:` or `%`. Set one with only letters and numbers.
@@ -40,8 +42,6 @@ If the log says `Username and password must be escaped`, the database password c
 Check it: open https://agrisense-uvoj.onrender.com/api/health. It should say `"db": "mongodb"` and show a record count.
 
 The free plan has 512 MB of memory and sleeps after 15 minutes without visitors; the next visit takes about a minute. Open the site a few minutes before a demo.
-
-(Hugging Face Docker Spaces also work with `deploy_hf.bat`, but need a paid Hugging Face plan.)
 
 On the first start the server creates the indexes, the admin user and the sign-in secret. A lock in the database makes sure this happens once even if two copies start together. Every later start skips it.
 

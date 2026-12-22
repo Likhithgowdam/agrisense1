@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+import hmac
 import io
 import json
 import math
@@ -437,6 +438,18 @@ def admin_required(request: Request):
 def staff_required(request: Request):
     """Expert review: an expert or an admin."""
     return _need(request, ("admin", "expert"))
+
+
+def bot_only(request: Request):
+    """The Telegram workflow (n8n). On the laptop it is open; online it needs the BOT_KEY secret in an
+    X-Bot-Key header, because these routes hold farmers' chat ids and messages."""
+    if db.mode() != "mongodb":
+        return
+    key = os.environ.get("BOT_KEY", "")
+    if not key or not hmac.compare_digest(request.headers.get("x-bot-key", "").encode(), key.encode()):
+        raise HTTPException(403, "The bot routes need the BOT_KEY secret.")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     hub.loop = asyncio.get_running_loop()
@@ -643,7 +656,7 @@ def _bot_set_lang(chat_id, lang: str):
         BOT_FILE.write_text(json.dumps(st))
 
 
-@app.post("/api/bot/lang")
+@app.post("/api/bot/lang", dependencies=[Depends(bot_only)])
 def bot_lang(body: dict = Body(...)):
     """/kannada, /hindi, /english from Telegram: answer this chat in that language from now on."""
     lang = {"kannada": "kn", "ಕನ್ನಡ": "kn", "kn": "kn", "hindi": "hi", "हिंदी": "hi", "hi": "hi", "english": "en", "en": "en"}.get(
@@ -657,7 +670,7 @@ def bot_lang(body: dict = Body(...)):
     return dict(lang=lang, text=text)
 
 
-@app.post("/api/bot/subscribe")
+@app.post("/api/bot/subscribe", dependencies=[Depends(bot_only)])
 def bot_subscribe(body: dict = Body(...)):
     """/alerts on | off from Telegram: add or remove this chat from the alert list."""
     chat = int(body.get("chat_id"))
@@ -670,7 +683,7 @@ def bot_subscribe(body: dict = Body(...)):
     return dict(on=on, subscribers=len(subs))
 
 
-@app.get("/api/bot/outbox")
+@app.get("/api/bot/outbox", dependencies=[Depends(bot_only)])
 def bot_outbox():
     """New alerts for the n8n workflow to send, one message per alert and subscribed chat.
     Each alert is handed out once: the pointer moves on even if nobody is subscribed."""
@@ -697,7 +710,7 @@ def bot_outbox():
     return dict(messages=msgs + direct)
 
 
-@app.get("/api/bot/report")
+@app.get("/api/bot/report", dependencies=[Depends(bot_only)])
 def bot_report():
     """Numbers for the morning report: yesterday, today so far, alerts in the last 24 h and the live status."""
     from datetime import timedelta
@@ -714,7 +727,7 @@ def bot_report():
                 location=hub.loc, subscribers=_bot_state()["subscribers"])
 
 
-@app.post("/api/bot/leaf")
+@app.post("/api/bot/leaf", dependencies=[Depends(bot_only)])
 async def bot_leaf(file: UploadFile = File(...), chat_id: int | None = Form(None), lang_code: str = Form(""),
                    caption: str = Form("")):
     """A leaf photo sent to the Telegram bot: the crop-health engine's answer in the farmer's language

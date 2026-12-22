@@ -30,14 +30,10 @@ edge-to-edge layout with system-bar insets, light and dark themes, and the phone
 
 ## Connect it to the server
 
-On the laptop:
+The app opens the online server (https://agrisense-uvoj.onrender.com) by default, so there is nothing to set up.
 
-```bash
-python server/app.py --host 0.0.0.0
-```
-
-Put the phone on the same Wi-Fi. On first launch the app asks for the server address, for example
-`192.168.1.5:8000` (the laptop's Wi-Fi address; `ipconfig` on Windows shows it). A hosted copy of
-the server (https) works too. Change it later under **More > Server address**.
+To use a laptop instead, run `start_phone.bat` on it, put the phone on the same Wi-Fi, and enter the
+laptop's address (for example `192.168.1.5:8000`) under **More > Server address**. **Use the online
+server** switches back.
 
 If Windows asks whether Python may use the network, allow **Private networks**.

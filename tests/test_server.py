@@ -157,3 +157,14 @@ def test_cache_headers(client):
     assert "max-age=604800" in client.get("/static/photos/field-sky.webp").headers["cache-control"]
     assert "max-age=3600" in client.get("/static/manifest.webmanifest").headers["cache-control"]
     assert "no-store" in client.get("/").headers["cache-control"]
+
+
+def test_bot_routes_need_a_key_online(client, monkeypatch):
+    """Offline the Telegram workflow needs nothing; online these routes need the BOT_KEY secret."""
+    assert client.get("/api/bot/outbox").status_code == 200
+    monkeypatch.setattr(db, "mode", lambda: "mongodb")
+    monkeypatch.delenv("BOT_KEY", raising=False)
+    assert client.get("/api/bot/outbox").status_code == 403
+    monkeypatch.setenv("BOT_KEY", "k" * 24)
+    assert client.get("/api/bot/outbox", headers={"X-Bot-Key": "wrong"}).status_code == 403
+    assert client.get("/api/bot/outbox", headers={"X-Bot-Key": "k" * 24}).status_code == 200

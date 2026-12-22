@@ -1,9 +1,9 @@
 // AgriSense service worker: keeps the app shell on the phone so it opens without signal.
 // Live data (/api) always comes from the server; only the last field map and plots are kept as a fallback.
-const SHELL = 'agrisense-shell-v1', DATA = 'agrisense-data-v1';
+const SHELL = 'agrisense-shell-v2', DATA = 'agrisense-data-v1';
 const SHELL_FILES = ['/', '/static/chart.umd.min.js', '/static/leaflet.js', '/static/leaflet.css',
                      '/static/icon-192.png', '/manifest.webmanifest'];
-const KEEP_API = ['/api/health/map', '/api/health/plots', '/api/health/followups', '/api/health/warnings'];
+const KEEP_API = ['/api/health/map', '/api/plots', '/api/health/followups', '/api/health/warnings'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
