@@ -1,6 +1,6 @@
 // AgriSense service worker: keeps the app shell on the phone so it opens without signal.
 // Live data (/api) always comes from the server; only the last field map and plots are kept as a fallback.
-const SHELL = 'agrisense-shell-v3', DATA = 'agrisense-data-v1';
+const SHELL = 'agrisense-shell-v4', DATA = 'agrisense-data-v1';
 const SHELL_FILES = ['/', '/static/fonts/archivo.woff2', '/static/chart.umd.min.js', '/static/leaflet.js', '/static/leaflet.css',
                      '/static/icon-192.png', '/manifest.webmanifest'];
 const KEEP_API = ['/api/boot', '/api/boot/weather', '/api/health/map', '/api/plots', '/api/health/followups', '/api/health/warnings'];
@@ -15,6 +15,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;     // uploads, reviews and map tiles go straight to the network
+  if (req.mode === 'navigate' && url.pathname !== '/') return;             // reports, downloads and unknown addresses are not the app page
   if (req.mode === 'navigate') {                                          // the page: saved copy at once, the newest one fetched behind it
     const fresh = fetch(req).then(async r => {
       const html = await r.clone().text();

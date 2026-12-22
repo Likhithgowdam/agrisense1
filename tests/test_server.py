@@ -192,3 +192,11 @@ def test_changing_admin_password_on_the_server_resets_it(client, monkeypatch):
     before = db.get()["users"].find_one({"username": "admin"})["password"]
     auth.ensure_admin_from_env()                       # same value again: nothing changes
     assert stored("test-admin-pass") and db.get()["users"].find_one({"username": "admin"})["password"] == before
+
+
+def test_wrong_address_gets_a_page_and_api_calls_get_json(client):
+    page = client.get("/no-such-page", headers={"Accept": "text/html"})
+    assert page.status_code == 404 and "This page doesn" in page.text and 'href="/#health"' in page.text
+    api = client.get("/api/health/reports/999999/advisory")
+    assert api.status_code == 404 and api.json()["detail"]
+    assert client.get("/favicon.ico").status_code == 200

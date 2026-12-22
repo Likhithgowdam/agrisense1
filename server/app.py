@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 import uvicorn
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
@@ -552,6 +552,19 @@ def index(request: Request):
     gz = "gzip" in request.headers.get("accept-encoding", "")
     return Response(_PAGE["gz"] if gz else _PAGE["raw"], media_type="text/html; charset=utf-8",
                     headers={**head, **({"Content-Encoding": "gzip"} if gz else {})})
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(STATIC / "favicon.ico", media_type="image/x-icon")
+
+
+@app.exception_handler(404)
+async def not_found(request: Request, exc: Exception):
+    """A person who opens a wrong address gets a page with a way back; the app's own calls still get JSON."""
+    if "text/html" in request.headers.get("accept", ""):
+        return FileResponse(STATIC / "404.html", status_code=404, media_type="text/html; charset=utf-8")
+    return JSONResponse({"detail": getattr(exc, "detail", "Not Found")}, status_code=404)
 
 
 @app.get("/sw.js")
