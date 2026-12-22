@@ -6,7 +6,7 @@ pyserial>=3.5
 pandas>=2.0
 numpy>=1.24
 pyarrow>=14
-scikit-learn>=1.4
+scikit-learn==1.9.1   # the saved models were made with this version; another one retrains them at every start
 scikit-image>=0.22
 pillow>=10
 joblib>=1.3

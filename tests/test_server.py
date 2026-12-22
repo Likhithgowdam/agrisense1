@@ -20,7 +20,10 @@ os.environ["ADMIN_PASSWORD"] = "test-admin-pass"
 os.environ["ADMIN_USER"] = "admin"
 sys.path.insert(0, str(ROOT))
 
-from agrisense import auth, db, fieldbook  # noqa: E402
+from agrisense import auth, db, fieldbook, warehouse  # noqa: E402
+
+warehouse.DB_PATH = TMP / "warehouse.db"               # never the real sensor history, and a fresh clone has none
+warehouse.init()
 
 
 def load_server():

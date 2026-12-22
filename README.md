@@ -1,12 +1,30 @@
 # AgriSense
 
-**A smart-farm dashboard that turns live sensor readings and 19 years of crop data into simple decisions: what to grow, when to water, and how to protect the crop.**
+**Early warning for crop disease, pests and plant stress. AICUXORA 2027, Agriculture, PS-02: Early Crop Stress, Pest and Disease Risk Intelligence.**
 
-An Arduino in the field sends temperature, humidity and soil readings every 2 seconds. A Python server checks each reading, stores it, and combines it with government crop records, soil tests, weather data and leaf photos. Machine learning then recommends crops, forecasts yield and spots leaf disease, all on one dashboard that runs on your own computer.
+Take a photo of a tomato leaf. AgriSense combines it with the local weather, the crop stage and what you see in the field, then says what the problem probably is, how sure it is, how urgent it is for the plot, and what to check or do next. It never tells anyone to spray on its own: unsure and serious cases go to an expert, whose answer comes back to the farmer.
 
-No Arduino? The dashboard still opens and shows sample readings so you can look around; alerts and crop-health checks only use real sensor data.
+**Try it:** https://agrisense-uvoj.onrender.com (free hosting: the first visit after a quiet spell takes about a minute to wake up). No account is needed to check a leaf. The 25 plots you see are clearly marked synthetic demo data.
 
-**Try it online:** https://agrisense-uvoj.onrender.com (runs the sensor simulator; the first visit after a quiet spell takes about a minute to wake up)
+![Live field](docs/screenshots/live.jpg)
+
+## How it answers the problem statement
+
+| Asked for | In AgriSense | Code |
+|---|---|---|
+| Image screening that copes with light, blur, occlusion and look-alikes | Photo quality check with a retake request, five views of each photo, a calibrated 10-class leaf model | `agrisense/leaf_yolo.py`, `agrisense/risk.py` |
+| Image + weather + crop stage + field observations | Evidence fusion, with a photo-only and a combined score shown side by side | `agrisense/risk.py` |
+| Disease or pest versus nutrient, heat or water stress | Separate plant-stress scores; the cause is called unclear when the data does not settle it | `agrisense/risk.py` |
+| Risk forecast before damage spreads | Risk for each of the next 3 days from the hourly forecast where the plot (or the person) is | `agrisense/risk.py`, `server/app.py` |
+| Confidence and uncertainty | High, medium or low with the reasons; low goes to an expert | `agrisense/risk.py` |
+| Plot and village alerts, hotspots, scouting priority | Map, hotspot villages, ranked visit list and route | `agrisense/fieldbook.py` |
+| Expert confirmation and feedback | Review queue; answers go to the farmer, warn plots within 5 km and become labelled training data | `agrisense/fieldbook.py`, `server/app.py` |
+| Follow-up monitoring | Re-check dates; each new check says better, worse or the same | `agrisense/fieldbook.py` |
+| Multilingual advice | English, Kannada and Hindi, written and read aloud | `agrisense/i18n.py` |
+| Integrated pest management, no unsupported pesticide instructions | Scout, verify, sanitation and cultural steps first; chemicals only after an expert | `agrisense/risk.py` |
+| Testing: image-only vs combined, per-class scores, false alerts, lead time, calibration, unseen fields | [docs/evaluation.md](docs/evaluation.md), also in the app under **How reliable is it?** | `pipeline/06_evaluate_crop_health.py` |
+
+An Arduino sensor node, a crop advisor and a yield forecast are optional extras on the same server. Without an Arduino the sensor screen shows sample readings, which are never used in a crop-health check.
 
 ![Live field](docs/screenshots/live.jpg)
 
@@ -22,7 +40,7 @@ No Arduino? The dashboard still opens and shows sample readings so you can look 
 | **Leaf disease** | Upload or photograph a tomato leaf: names the disease (YOLO CNN, 97.7% on lab photos), maps the damage and suggests treatment |
 | **Data engine** | The data pipeline at work: run a MapReduce job, compare CSV with Parquet, query everything with SQL |
 
-Optional extras: a **Telegram bot** (via [n8n](https://n8n.io)) for status, weather, daily reports, alerts and leaf checks in the farmer's language, automatic **Google Sheets** sync, light and dark themes (follows the phone or computer setting, with a switch in the header), and an **installable phone app**. (open the dashboard on a phone and choose *Install app* or *Add to Home screen*; it opens without signal and shows the last field map). There is also an **Android app (APK)** in [`android/`](android/README.md): build it in Android Studio and point it at the server.
+Optional extras: a **Telegram bot** (via [n8n](https://n8n.io)) for status, weather, daily reports, alerts and leaf checks in the farmer's language, automatic **Google Sheets** sync, light and dark themes (a switch in the header), and an **installable phone app** (open the dashboard on a phone and choose *Install app* or *Add to Home screen*; it opens without signal and shows the last field map). There is also an **Android app (APK)** in [`android/`](android/README.md): it opens the online server by default and can be pointed at your own. GitHub builds the APK on every change (**Actions > Build the Android APK**).
 
 | | |
 |---|---|
@@ -31,7 +49,7 @@ Optional extras: a **Telegram bot** (via [n8n](https://n8n.io)) for status, weat
 
 ## Quick start
 
-You need **Python 3.11 or newer**.
+You need **Python 3.11 to 3.13**.
 
 ```bash
 git clone https://github.com/Likhithgowdam/agrisense1.git
@@ -61,7 +79,7 @@ The badge in the header shows **Arduino on COMx** (green) or **No sensor connect
 - **Server:** a free Docker web service on [Render](https://render.com), described by `render.yaml` (New > Blueprint > pick this repo). It rebuilds on every push to `main`. The free plan has 512 MB of memory and sleeps after 15 quiet minutes.
 - **Database:** add the `MONGODB_URI` and `ADMIN_PASSWORD` values in Render so plots, checks and reviews are kept in MongoDB Atlas and survive restarts. Step by step: [docs/DEPLOY_ATLAS.md](docs/DEPLOY_ATLAS.md).
 - **Health check:** `/api/health` shows the database in use and how many records it holds.
-- **Tests:** `python -m pytest -q tests` (runs on a temporary offline database).
+- **Tests:** `pip install -r requirements-dev.txt`, then `python -m pytest -q tests`. They use temporary databases, and GitHub runs them on every push.
 
 Anyone can check a leaf without an account. A farmer can make a free account to get **My farm**: their own plots, checks and expert replies, which only they and the experts can see. Experts and admins sign in to review checks and change settings.
 
@@ -203,7 +221,9 @@ agrisense/
 │   ├── mrjob.py             the MapReduce job
 │   ├── leaf_yolo.py         YOLO leaf model (ONNX Runtime)
 │   ├── risk.py              crop-health engine: photo check, weather risk, crop stage, fusion, alert level, IPM steps
-│   ├── fieldbook.py         plots, field reports, outbreak warnings, map and follow-ups (SQLite)
+│   ├── fieldbook.py         plots, field reports, outbreak warnings, map and follow-ups
+│   ├── db.py                MongoDB Atlas online, a local JSON file offline
+│   ├── auth.py              farmer, expert and admin accounts
 │   ├── i18n.py              farmer messages in English, Kannada and Hindi
 │   ├── datasets.py          the fixed lab and field photo splits used for training and evaluation
 │   ├── demo_field.py        synthetic demo villages (clearly marked) for trying the map
@@ -215,6 +235,7 @@ agrisense/
 ├── data/raw/                source datasets
 ├── data/analytics/          precomputed analytics and data-quality report
 ├── samples/leaves/          20 test leaf photos
+├── tests/                   server tests (sign-in, privacy, database, API)
 ├── docs/                    wiring diagram, screenshots, n8n workflow
 └── build_all.py             rebuild the lake, analytics and models
 ```
@@ -229,6 +250,17 @@ Files created at runtime and kept out of git (see `.gitignore`): the Parquet lak
 - Icons: [Phosphor Icons](https://phosphoricons.com) (MIT); map: [Leaflet](https://leafletjs.com) with © OpenStreetMap tiles; 3D view: [three.js](https://threejs.org) (MIT)
 - Weather forecast from [Open-Meteo](https://open-meteo.com); historical weather from ERA5 (Copernicus / ECMWF) via Open-Meteo and from [NASA POWER](https://power.larc.nasa.gov)
 
+## Open-source software and models
+
+| Used for | Project | Licence |
+|---|---|---|
+| Leaf model | [Ultralytics YOLO11n-cls](https://github.com/ultralytics/ultralytics), pretrained on ImageNet, fine-tuned by us | AGPL-3.0 |
+| Running and training models | ONNX Runtime (MIT), scikit-learn (BSD-3), scikit-image (BSD-3), NumPy (BSD-3), pandas (BSD-3), Apache Arrow (Apache-2.0) | |
+| Server | FastAPI (MIT), Uvicorn (BSD-3), PyMongo (Apache-2.0), Mongomock (ISC), Pillow (MIT-CMU), pySerial (BSD-3) | |
+| Page | Chart.js (MIT), Leaflet (BSD-2), three.js (MIT), Phosphor Icons (MIT), Archivo font (OFL-1.1) | |
+
+The fine-tuned weights `models/leaf_yolo.onnx` and `models/leaf_yolo_lab.onnx` come from Ultralytics YOLO11 and stay under **AGPL-3.0**. Our own code is MIT.
+
 ## Limitations
 
 - The leaf model is right on about 57% of real field photos (98% on lab photos). The engine therefore answers alone only when it is confident and the answer stays the same across several views of the photo; everything else goes to an expert.
@@ -239,7 +271,7 @@ Files created at runtime and kept out of git (see `.gitignore`): the Parquet lak
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) for our own code. The leaf model weights are AGPL-3.0 (see above); datasets keep their own terms.
 
 ## Photo credits
 
