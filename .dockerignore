@@ -38,3 +38,4 @@ docs/*.pptx
 docs/screenshots
 models/leaf_yolo_lab.onnx
 render.yaml
+.github
