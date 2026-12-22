@@ -84,8 +84,6 @@ main{max-width:1440px;margin:0 auto;padding:18px 28px 32px}
   nav[role=tablist] button{flex:none;white-space:nowrap;padding:8px 12px}
   main{padding:14px 16px 28px}
 }
-footer{max-width:1440px;margin:0 auto;padding:18px 28px 36px;color:var(--muted);font-size:13px;display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:space-between;border-top:1px solid var(--line)}
-footer b{color:var(--ink)}
 #tab-data [id^=bd]{scroll-margin-top:calc(var(--hdr,0px) + 64px)}
 section.tab{display:none}
 section.tab.on{display:block}
@@ -2299,6 +2297,7 @@ html:not([data-app=android]) .app-only-android{display:none!important}   /* the 
 @media (min-width:840px){html[data-app] .appnav{flex-wrap:nowrap;overflow-y:auto;scrollbar-width:thin}html[data-app] .appnav>*{flex-shrink:0}}
 .mf .ch-empty .btn{margin-top:16px}.mf .ch-empty .btn .ic{display:inline-block;width:20px;height:20px;margin:0;color:inherit}
 @media (max-width:360px){.mf-row{flex-wrap:nowrap}.mf-row>.btn{margin:0;width:48px;height:48px;min-height:48px;padding:0;font-size:0;justify-content:center;border-radius:50%}.mf-row>.btn .ic{width:22px;height:22px;margin:0}.mf-who{flex-wrap:wrap}}
+html:not([data-role=admin]):not([data-role=expert]) .ch-exp{display:none}   /* training downloads are for the team */
 </style>
 </head>
 <body>
@@ -2802,7 +2801,7 @@ html:not([data-app=android]) .app-only-android{display:none!important}   /* the 
       <div class="ch-exp"><svg class="ic" aria-hidden="true"><use href="#i-arrows-clockwise"/></svg> Every review becomes labelled data for retraining:
         <a class="btn" href="/api/health/labels.csv?synthetic=true"><svg class="ic" aria-hidden="true"><use href="#i-download-simple"/></svg>Labels (CSV)</a>
         <a class="btn" href="/api/health/labels.zip?synthetic=true"><svg class="ic" aria-hidden="true"><use href="#i-download-simple"/></svg>Labelled photos for training (ZIP)</a>
-        <span>Includes demo data; photos are sorted into one folder per disease.</span></div>
+        </div>
     </div>
   </div>
 
@@ -3262,14 +3261,10 @@ html:not([data-app=android]) .app-only-android{display:none!important}   /* the 
   <div class="card" style="margin-top:18px" id="bdSrc">
     <h2>Data sources</h2>
     <table id="srcTable"></table>
+    <p class="hint">Crop statistics from data.gov.in. Leaf photos from PlantVillage. Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>, ERA5 and NASA POWER.</p>
   </div>
 </section>
 </main>
-<footer>
-  <span><b>AgriSense</b></span>
-  <span>Data: data.gov.in crop statistics, PlantVillage leaf images, Open-Meteo, ERA5 and NASA POWER weather</span>
-</footer>
-
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 // menus and dialogs grow out of the control that opened them: remember the last tap, point the dialog's transform-origin at it
