@@ -4,7 +4,7 @@
 
 Take a photo of a tomato leaf. AgriSense combines it with the local weather, the crop stage and what you see in the field, then says what the problem probably is, how sure it is, how urgent it is for the plot, and what to check or do next. It never tells anyone to spray on its own: unsure and serious cases go to an expert, whose answer comes back to the farmer.
 
-**Try it:** https://agrisense-uvoj.onrender.com (free hosting: the first visit after a quiet spell takes about a minute to wake up). No account is needed to check a leaf. The 25 plots you see are clearly marked synthetic demo data.
+**Try it:** https://agrisense-uvoj.onrender.com (free hosting: the first visit after a quiet spell takes about a minute to wake up). No account is needed to check a leaf. The 25 plots around Kolar are synthetic demo data.
 
 ![Live field](docs/screenshots/live.jpg)
 
@@ -40,7 +40,7 @@ An Arduino sensor node, a crop advisor and a yield forecast are optional extras 
 | **Leaf disease** | Upload or photograph a tomato leaf: names the disease (YOLO CNN, 97.7% on lab photos), maps the damage and suggests treatment |
 | **Data engine** | The data pipeline at work: run a MapReduce job, compare CSV with Parquet, query everything with SQL |
 
-Optional extras: a **Telegram bot** (via [n8n](https://n8n.io)) for status, weather, daily reports, alerts and leaf checks in the farmer's language, automatic **Google Sheets** sync, light and dark themes (a switch in the header), and an **installable phone app** (open the dashboard on a phone and choose *Install app* or *Add to Home screen*; it opens without signal and shows the last field map). There is also an **Android app (APK)** in [`android/`](android/README.md): it opens the online server by default and can be pointed at your own. GitHub builds the APK on every change (**Actions > Build the Android APK**).
+Optional extras: a **Telegram bot** (via [n8n](https://n8n.io)) for status, weather, daily reports, alerts and leaf checks in the farmer's language, automatic **Google Sheets** sync, light and dark themes (a switch in the header), and an **installable phone app** (open the dashboard on a phone and choose *Install app* or *Add to Home screen*; it opens without signal and shows the last field map). There is also an **Android app (APK)** in [`android/`](android/README.md): it opens the online server by default and can be pointed at your own. GitHub builds the APK on every change (**Actions > Android APK**).
 
 | | |
 |---|---|
