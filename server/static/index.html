@@ -6267,8 +6267,9 @@ setTheme(document.documentElement.dataset.theme);
 
 /* installable phone app: register the worker, offer "Install app" where the browser allows it */
 if (document.documentElement.dataset.app !== 'android' && 'serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+  let touched = false; ['pointerdown', 'keydown'].forEach(t => addEventListener(t, () => { touched = true; }, {once: true, capture: true}));     // reload by itself only while nobody has started using the page
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
-  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'new-version') { const b = $('#updBar'); b.hidden = false; b.querySelector('button').onclick = () => location.reload(); } });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'new-version') { if (!touched) return location.reload(); const b = $('#updBar'); b.hidden = false; b.querySelector('button').onclick = () => location.reload(); } });
 }
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#installBtn').hidden = false; });
