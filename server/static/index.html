@@ -4209,7 +4209,7 @@ async function runSurvey(files, source){
     await new Promise(res => setTimeout(res, 45));
     el.classList.remove('wait'); el.classList.add('done');
     el.insertAdjacentHTML('beforeend', r.error ? `<span class="lab"><svg class="ei" aria-hidden="true"><use href="#i-warning"/></svg> ${r.error}</span>`
-      : `<i class="bd" style="background:${LF_COL[r.top[0].label] || '#505753'}"></i><span class="lab">${LF_ICON[r.top[0].label] || ''} ${r.top[0].label}<small>${Math.round(r.top[0].p * 100)}%, ${r.severity.pct}% affected</small></span>`);
+      : `<i class="bd" style="background:${LF_COL[r.top[0].label] || '#505753'}"></i><span class="lab">${LF_ICON[r.top[0].label] || ''} ${r.top[0].label}<small>${Math.round(r.top[0].p * 100)}%${r.top[0].label === 'Healthy' ? '' : `, ${r.severity.pct}% affected`}</small></span>`);
     el.title = r.file;
   }
   const worst = Object.entries(d.counts).filter(([k]) => k !== 'Healthy').sort((a, b) => b[1] - a[1])[0];
@@ -4260,8 +4260,8 @@ async function diagnose(file, truth, source = 'upload'){
   $('#leafOut').innerHTML = `<div class="lf-res-head"><div class="lf-ring" id="lfRing" style="--rc:${col}"><span class="num">${pc}%<small>confidence</small></span></div>
       <div><span class="lf-badge ${ok ? 'ok' : 'bad'}">${ok ? '<svg class="ei" aria-hidden="true"><use href="#i-check"/></svg> Healthy leaf' : '<svg class="ei" aria-hidden="true"><use href="#i-warning"/></svg> Disease detected'}</span><div class="lf-name swap">${LF_ICON[best.label] || ''} ${best.label}</div>
       <span class="hint">Checked in ${d.ms} ms${truth ? `, sample labelled "${truth}"` : ''}</span></div></div>
-    <div class="lf-sec"><div class="lf-sevhead"><h3>Leaf area showing symptoms</h3><span class="lf-lvl ${sv.level}">${sv.level === 'none' ? 'clean' : sv.level}</span></div>
-      <div class="lf-sevhead"><b class="num">${sv.pct}%</b><span class="hint">of the leaf, coloured on the photo</span></div>
+    <div class="lf-sec"><div class="lf-sevhead"><h3>${ok ? 'Leaf area that is not plain green' : 'Leaf area showing symptoms'}</h3>${ok ? '' : `<span class="lf-lvl ${sv.level}">${sv.level === 'none' ? 'clean' : sv.level}</span>`}</div>
+      <div class="lf-sevhead"><b class="num">${sv.pct}%</b><span class="hint">${ok ? 'of the leaf. Shade, dust or older leaf parts can look like this; no disease was found' : 'of the leaf, coloured on the photo'}</span></div>
       <div class="lf-sevbar">${sv.parts.map(x => `<i style="width:${x.pct}%;background:${x.color}" title="${x.kind}: ${x.pct}%"></i>`).join('')}</div>
       <div class="lf-sevkey">${sv.parts.map(x => `<span><b style="background:${x.color}"></b>${x.kind} ${x.pct}%</span>`).join('')}</div></div>
     <div class="lf-sec"><h3>Other possibilities</h3><div class="lf-alts">${d.top.map(t => `<div class="lf-alt"><span>${LF_ICON[t.label] || ''} ${t.label}</span><span class="t"><i style="width:${t.p * 100}%;background:${t.label === 'Healthy' ? '#2F7D4A' : '#E0961F'}"></i></span><b class="num">${Math.round(t.p * 100)}%</b></div>`).join('')}</div></div>
@@ -5755,11 +5755,13 @@ function openMsg(reportId, title) {
 
 function lesionHtml(d) {
   if (!d.lesion) return '';
+  const ok = d.label === 'Healthy';                  // the colour measure also counts shade, so it is not called damage here
   const src = CH.photo ? URL.createObjectURL(CH.photo) : '';
-  return `<div class="ch-sec"><h4>Damage on this leaf</h4><div class="ch-lesion">
-    <button class="pic" aria-pressed="false" aria-label="Switch between the damage map and the original photo">${src ? `<img src="${src}" alt="">` : ''}${d.lesion.overlay ? `<img class="ov" src="${d.lesion.overlay}" alt="">` : ''}<small>damage map</small></button>
-    <div><div class="big">${Math.round(d.lesion.pct)}%</div><div>of the leaf shows symptoms, <b>${esc(d.lesion.level)}</b></div>
-    <p class="hint" style="margin-top:4px">Measured from the photo's colours and compared at the next check. Tap the picture to see the original.</p></div></div></div>`;
+  return `<div class="ch-sec"><h4>${ok ? 'Colour on this leaf' : 'Damage on this leaf'}</h4><div class="ch-lesion">
+    <button class="pic" aria-pressed="false" aria-label="Switch between the damage map and the original photo">${src ? `<img src="${src}" alt="">` : ''}${d.lesion.overlay ? `<img class="ov" src="${d.lesion.overlay}" alt="">` : ''}<small>${ok ? 'colour map' : 'damage map'}</small></button>
+    <div><div class="big">${Math.round(d.lesion.pct)}%</div><div>${ok ? 'of the leaf is not plain green' : `of the leaf shows symptoms, <b>${esc(d.lesion.level)}</b>`}</div>
+    <p class="hint" style="margin-top:4px">${ok ? 'Shade, dust or older leaf parts can look like this. No disease was found in the photo. Compared at the next check.'
+      : "Measured from the photo's colours and compared at the next check. Tap the picture to see the original."}</p></div></div></div>`;
 }
 
 function progressHtml(d) {
