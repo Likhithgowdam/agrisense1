@@ -2163,6 +2163,43 @@ html[data-theme=dark][data-app]{background:#0A100C!important}
 :root{--d73:#6E9440;--d146:#1F4D33}
 .wx-ico[data-tone=rain],.wx-ico[data-tone=cloud]{background:#E6EFD9;color:#2F6B45}
 .wx-ico[data-tone=night]{background:#EFE9DA;color:#5C5A3A}
+/* leaf scan: the frame is the square the model reads, so what you see is what is checked */
+.ck-frame{position:relative;width:100%;max-width:460px;margin-inline:auto;aspect-ratio:1;border-radius:28px;overflow:hidden}
+#chP-check:not(.has-photo) .ck-frame{aspect-ratio:4/3;max-width:none}
+html[data-app] body .ck-frame .ch-drop{position:absolute;inset:0;min-height:0;padding:0;border-radius:inherit!important}
+html[data-app] body .ch-drop #chDropTxt[hidden]{display:none}
+.ck-frame .ch-drop img{position:absolute!important;inset:0;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:cover!important;border-radius:0!important}
+.ck-frame .ch-drop:focus-visible{outline:3px solid var(--lime);outline-offset:-6px}
+html[data-app] body .ck-frame .ch-drop::before{z-index:3}
+#chOver{transition:opacity .2s var(--ease-out)}#chOver.off{opacity:0}
+.ck-frame .x{position:absolute;top:24px;right:24px;z-index:4;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.92);color:#17201A;display:grid;place-items:center;cursor:pointer}
+.ck-frame .x[hidden],.ck-frame.busy .x,.ck-view[hidden],.ck-stat[hidden],.ck-q[hidden]{display:none}
+.ck-stat,.ck-view{position:absolute;z-index:4;left:50%;bottom:26px;transform:translateX(-50%);border-radius:999px;background:rgba(14,38,22,.82);color:#FFFFFF;margin:0}
+.ck-stat{width:max-content;max-width:calc(100% - 56px);padding:10px 16px;font-size:14px;font-weight:600;text-align:center;border-radius:20px}
+.ck-view{display:flex;padding:4px}
+.ck-view button{border:0;background:none;color:inherit;font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:0 18px;border-radius:999px;cursor:pointer}
+.ck-view button[aria-pressed=true]{background:var(--lime);color:#17201A}
+.ck-sweep{display:none;position:absolute;z-index:3;left:16px;right:16px;top:0;height:100%;pointer-events:none;border-bottom:3px solid var(--lime);background:linear-gradient(transparent 70%,rgba(201,242,107,.28))}
+.ck-frame.busy .ck-sweep{display:block;animation:ckSweep 1.8s var(--ease-out) infinite alternate}
+@keyframes ckSweep{from{transform:translateY(-94%)}to{transform:translateY(-6%)}}
+@media (prefers-reduced-motion:reduce){.ck-frame.busy .ck-sweep{animation:none;transform:translateY(-50%)}#chOver{transition:none}}
+.ck-q{display:flex;gap:8px;align-items:center;margin:12px 0 0;font-size:15px;font-weight:600;color:var(--leaf-ink)}
+.ck-q .ic{width:20px;height:20px;flex:none}.ck-q.warn{color:var(--al-orange)}
+#chP-check .ck-src{margin-top:12px;gap:8px;align-items:center}
+#chP-check.has-photo #chSample{display:none}
+#chP-check .ch-skel div{background:linear-gradient(90deg,#EFEBDF 25%,#F7F4EB 50%,#EFEBDF 75%);background-size:200% 100%}
+html[data-theme=dark] #chP-check .ch-skel div{background:rgba(255,255,255,.07)}
+#chP-check .ck-src .btn{white-space:nowrap;padding-inline:14px}
+html:not([data-theme=dark]) .ch-chat{background:#E6EFD9!important}
+.ck-again{width:100%;margin-top:16px;justify-content:center}
+@media (max-width:979px){
+  #chP-check:not(.has-photo) #chSample{flex-basis:100%;justify-content:center}
+  #chP-check .ck-src .btn:not(#chSample){flex:1 1 0;justify-content:center}
+  #chP-check.ready #chGo{position:sticky;bottom:calc(122px + var(--sab,0px));z-index:5;box-shadow:0 0 0 8px var(--panel),0 -22px 24px 0 var(--panel)!important}
+  #chOut{scroll-margin-top:84px}
+}
+@media (max-width:979px) and (max-height:760px){.has-photo .ck-frame{max-width:34svh}}
+html[data-theme=dark] #chP-check.ready #chGo{box-shadow:0 0 0 8px #0E1711,0 -22px 24px 0 #0E1711!important}
 </style>
 </head>
 <body>
@@ -2564,13 +2601,20 @@ html[data-theme=dark][data-app]{background:#0A100C!important}
       <div class="card ca-card">
         <div class="ck-prog" id="chProg" aria-live="polite"><div class="ck-prog-bar" aria-hidden="true"><i></i><i></i><i></i></div><small id="chProgTx">Step 1 of 3: add a leaf photo</small></div>
         <h3 class="ch-step">Take a leaf photo</h3>
-        <div class="ch-drop" id="chDrop" tabindex="0" role="button" aria-label="Choose a leaf photo">
-          <div id="chDropTxt"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg><b>Drop a leaf photo here</b><br><small class="hint">One leaf, close up, in daylight</small></div>
-          <img id="chImg" alt="" hidden><button class="x" id="chImgX" hidden aria-label="Remove photo"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+        <div class="ck-frame" id="chFrame">
+          <div class="ch-drop" id="chDrop" tabindex="0" role="button" aria-label="Choose a leaf photo">
+            <div id="chDropTxt"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg><b id="chDropB">Drop a leaf photo here</b><br><small class="hint">One leaf, close up, in daylight</small></div>
+            <img id="chImg" alt="" hidden><img id="chOver" alt="" hidden>
+          </div>
+          <i class="ck-sweep" aria-hidden="true"></i>
+          <button class="x" id="chImgX" type="button" hidden aria-label="Remove photo"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+          <p class="ck-stat" id="chStat" role="status" hidden></p>
+          <div class="ck-view" id="chView" role="group" aria-label="Picture" hidden><button type="button" aria-pressed="false" data-v="photo">Photo</button><button type="button" aria-pressed="true" data-v="map">Damage</button></div>
         </div>
-        <div class="row" style="margin-top:8px">
-          <button class="btn" id="chPick"><svg class="ic" aria-hidden="true"><use href="#i-upload-simple"/></svg>Choose photo</button>
-          <button class="btn" id="chCam"><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg>Take photo</button>
+        <p class="ck-q" id="chQ" aria-live="polite" hidden></p>
+        <div class="row ck-src">
+          <button class="btn" id="chCam"><svg class="ic" aria-hidden="true"><use href="#i-camera"/></svg><span>Take photo</span></button>
+          <button class="btn" id="chPick"><svg class="ic" aria-hidden="true"><use href="#i-upload-simple"/></svg><span>Choose photo</span></button>
           <button class="btn" id="chSample"><svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg>Try a sample leaf</button>
         </div>
         <input type="file" id="chFile" accept="image/*" hidden><input type="file" id="chFileCam" accept="image/*" capture="environment" hidden>
@@ -2994,7 +3038,7 @@ html[data-theme=dark][data-app]{background:#0A100C!important}
   <dialog class="gsdlg lf-cam" id="camDlg">
     <div class="gs-head"><div><h2>Take a leaf photo</h2><p class="hint">Fill the frame with one leaf.</p></div><button class="gs-x" id="camClose" aria-label="Close">×</button></div>
     <div class="lf-camview"><video id="camVid" autoplay playsinline muted></video><span class="lf-corner tl"></span><span class="lf-corner tr"></span><span class="lf-corner bl"></span><span class="lf-corner br"></span></div>
-    <div class="row" style="justify-content:center;margin-top:12px"><button class="btn solid" id="camSnap"><svg class="ei" aria-hidden="true"><use href="#i-camera"/></svg> Capture and diagnose</button></div>
+    <div class="row" style="justify-content:center;margin-top:12px"><button class="btn solid" id="camSnap"><svg class="ei" aria-hidden="true"><use href="#i-camera"/></svg> Capture</button></div>
     <p class="gs-msg" id="camMsg"></p>
   </dialog>
 </section>
@@ -4018,14 +4062,16 @@ async function openCamera(){
   try { lfStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}, audio:false}); $('#camVid').srcObject = lfStream; }
   catch (e) { $('#camMsg').textContent = "Couldn't open the camera (" + e.name + "). Check the browser's camera permission, or upload a photo instead."; $('#camMsg').className = 'gs-msg err'; }
 }
+let camTo = null;                       // where the webcam photo goes: null = Leaf disease tab
+document.body.append($('#camDlg'));      // outside the tabs, so any tab can open it
 function closeCamera(){ lfStream?.getTracks().forEach(t => t.stop()); lfStream = null; $('#camDlg').close(); }
 $('#camClose').onclick = closeCamera;
-$('#camDlg').addEventListener('close', () => { lfStream?.getTracks().forEach(t => t.stop()); lfStream = null; });
+$('#camDlg').addEventListener('close', () => { lfStream?.getTracks().forEach(t => t.stop()); lfStream = null; camTo = null; });
 $('#camSnap').onclick = () => {
   const v = $('#camVid'); if (!v.videoWidth) return;
   const s = Math.min(v.videoWidth, v.videoHeight), c = document.createElement('canvas'); c.width = c.height = 512;
   c.getContext('2d').drawImage(v, (v.videoWidth - s) / 2, (v.videoHeight - s) / 2, s, s, 0, 0, 512, 512);
-  c.toBlob(b => { closeCamera(); diagnose(new File([b], 'camera.jpg', {type:'image/jpeg'}), null, 'camera'); }, 'image/jpeg', .92);
+  c.toBlob(b => { const to = camTo, f = new File([b], 'camera.jpg', {type:'image/jpeg'}); closeCamera(); to ? to(f) : diagnose(f, null, 'camera'); }, 'image/jpeg', .92);
 };
 async function phoneHelp(){
   const box = $('#lfPhoneBox'); box.hidden = !box.hidden; if (box.hidden) return;
@@ -4801,7 +4847,7 @@ const STEP_I = {retake: 'camera', verify: 'magnifying-glass', scout: 'footprints
 const STRESS_T = {biotic:'Disease or pest', abiotic:'Plant stress, not a disease', mixed:'Disease and plant stress', uncertain:'Cause unclear', none:'No problem found'};
 const PANES = ['today', 'check', 'map', 'queue', 'follow', 'eval'];
 const pct = v => v == null ? '–' : Math.round(v * 100) + '%';
-const goBtn = (busy) => busy ? `${IC('magnifying-glass')}Checking…` : `${IC('magnifying-glass')}Check crop health`;
+const goBtn = (busy) => busy ? `${IC('magnifying-glass')}Checking…` : `${IC('magnifying-glass')}Check this leaf`;
 
 async function initHealth() {
   CH.meta = await api('/api/health/meta');
@@ -4826,7 +4872,12 @@ async function initHealth() {
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) setPhoto(e.dataTransfer.files[0]); };
   $('#chPick').onclick = () => $('#chFile').click();
-  $('#chCam').onclick = () => $('#chFileCam').click();
+  // phones use their own camera app; laptops get the webcam window
+  const touch = matchMedia('(pointer:coarse)').matches;
+  $('#chCam').onclick = () => { if (touch || !navigator.mediaDevices?.getUserMedia) return $('#chFileCam').click(); camTo = setPhoto; openCamera(); };
+  if (touch) $('#chDropB').textContent = 'Tap to add a leaf photo';
+  $$('#chView button').forEach(b => b.onclick = () => { $$('#chView button').forEach(x => x.setAttribute('aria-pressed', x === b)); $('#chOver').classList.toggle('off', b.dataset.v !== 'map'); });
+  setPhoto(null);
   $('#chFile').onchange = e => e.target.files[0] && setPhoto(e.target.files[0]);
   $('#chFileCam').onchange = e => e.target.files[0] && setPhoto(e.target.files[0]);
   $('#chImgX').onclick = e => { e.stopPropagation(); setPhoto(null); };
@@ -4929,10 +4980,47 @@ async function savePlot() {
 }
 
 function setPhoto(f) {
-  CH.photo = f;
-  const img = $('#chImg');
-  if (f) { img.src = URL.createObjectURL(f); img.alt = 'Leaf photo to check'; img.hidden = false; $('#chImgX').hidden = false; $('#chDropTxt').hidden = true; }
-  else { img.hidden = true; img.removeAttribute('src'); $('#chImgX').hidden = true; $('#chDropTxt').hidden = false; $('#chFile').value = ''; }
+  CH.photo = f || null;
+  const img = $('#chImg'), has = !!f;
+  if (img.src) URL.revokeObjectURL(img.src);
+  scanState(null); $('#chQ').hidden = true;
+  $('#chP-check').classList.toggle('has-photo', has);
+  $('#chImgX').hidden = !has; $('#chDropTxt').hidden = has; img.hidden = !has;
+  $('#chDrop').setAttribute('aria-label', has ? 'Choose another leaf photo' : 'Choose a leaf photo');
+  $('#chCam span').textContent = has ? 'Retake' : 'Take photo'; $('#chPick span').textContent = has ? 'Change' : 'Choose photo';
+  const touch = matchMedia('(pointer:coarse)').matches;
+  $('#chCam').classList.toggle('solid', !has && touch); $('#chPick').classList.toggle('solid', !has && !touch);
+  if (has) { img.onload = () => photoCheck(img); img.src = URL.createObjectURL(f); img.alt = 'Leaf photo to check'; }
+  else { img.removeAttribute('src'); $('#chFile').value = $('#chFileCam').value = ''; }
+  chProg();
+}
+
+// what the frame shows: null = just the photo, 'busy' = scanning, a result = its damage map
+function scanState(x) {
+  const busy = x === 'busy', o = x && x.lesion?.overlay;
+  $('#chFrame').classList.toggle('busy', busy);
+  $('#chStat').hidden = !busy; $('#chStat').textContent = busy ? 'Checking this leaf…' : '';
+  $('#chOver').hidden = $('#chView').hidden = !o;
+  if (o) { $('#chOver').src = o; $('#chOver').classList.remove('off'); $$('#chView button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === 'map')); }
+}
+
+// the server's light and leaf checks (agrisense/risk.py), run on the phone so a bad photo is caught before sending
+function photoCheck(img) {
+  const n = 128, c = document.createElement('canvas'), g = c.getContext('2d', {willReadFrequently: true}); c.width = c.height = n;
+  const s = Math.min(img.naturalWidth, img.naturalHeight); if (!s) return;
+  g.imageSmoothingQuality = 'high'; g.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, n, n);
+  const d = g.getImageData(0, 0, n, n).data; let sum = 0, glare = 0, leaf = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const R = d[i], G = d[i + 1], B = d[i + 2], l = .299 * R + .587 * G + .114 * B, mx = Math.max(R, G, B), mn = Math.min(R, G, B), k = mx - mn;
+    sum += l; if (l >= 250) glare++;
+    const h = !k ? 0 : mx === R ? ((G - B) / k * 60 + 360) % 360 : mx === G ? (B - R) / k * 60 + 120 : (R - G) / k * 60 + 240;
+    if (mx && k / mx > .18 && mx > 31 && h >= 15 && h <= 170) leaf++;
+  }
+  const px = n * n, light = sum / px;
+  const tip = light < 45 ? 'Too dark. Move into daylight and retake.' : leaf / px < .12 ? 'No leaf found. Fill the frame with one leaf.'
+    : light > 215 ? 'Too bright. Shade the leaf and retake.' : glare / px > .08 ? 'Strong glare. Tilt or shade the leaf and retake.' : '';
+  const q = $('#chQ'); q.hidden = false; q.classList.toggle('warn', !!tip);
+  q.innerHTML = IC(tip ? 'warning' : 'check-circle') + `<span>${tip || 'Leaf found, and the light is good.'}</span>`;
 }
 
 async function runCheck(ev, parent) {
@@ -4949,21 +5037,25 @@ async function runCheck(ev, parent) {
   $('#chMsg').textContent = !CH.photo && !CH.obs.size ? 'Without a photo or observations this is a weather-only risk check.' : '';
   $('#chGo').disabled = true; $('#chGo').innerHTML = goBtn(true);
   $('#chOut').setAttribute('aria-busy', 'true');
+  scanState(CH.photo ? 'busy' : null); chProg();
+  const sent = CH.photo;
+  if (sent && innerWidth < 980) $('#chFrame').scrollIntoView({behavior: 'smooth', block: 'center'});
   $('#chOut').innerHTML = `<div class="ch-skel"><div style="height:110px"></div><div style="height:60px"></div><div style="height:150px"></div><p>${CH.photo ? 'Checking the photo, ' : ''}reading the weather and combining the evidence…</p></div>`;
   try {
     const r = await fetch('/api/health/assess', {method: 'POST', body: fd});
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || r.statusText);
     CH.last = d; CH.parent = null; CH.doneFor = CH.photo;
-    renderResult(d); chProg();
+    renderResult(d); chProg(); scanState(sent && sent === CH.photo ? d : null);
     window.AgriApp?.haptic?.(d.label === 'Healthy' ? 'confirm' : d.alert === 'red' || d.alert === 'orange' ? 'reject' : 'confirm');
     refreshKpis();
     if (innerWidth < 980) $('#chOut').scrollIntoView({behavior: 'smooth'});
   } catch (e) {
+    scanState(null);
     const offline = !navigator.onLine || /Failed to fetch|NetworkError/i.test(e.message);
-    $('#chOut').innerHTML = `<div class="ch-empty">${IC('warning')}<b>The check did not run</b><p class="hint">${offline ? 'AgriSense is not reachable. Check that server/app.py is running, then try again.' : esc(e.message)}</p><button class="btn" id="chRetry">${IC('arrow-clockwise')}Try again</button></div>`;
+    $('#chOut').innerHTML = `<div class="ch-empty">${IC('warning')}<b>The check did not run</b><p class="hint">${offline ? 'AgriSense is not reachable. Check your internet connection, then try again.' : esc(e.message)}</p><button class="btn" id="chRetry">${IC('arrow-clockwise')}Try again</button></div>`;
     $('#chRetry').onclick = runCheck;
-  } finally { $('#chGo').disabled = false; $('#chGo').innerHTML = goBtn(false); $('#chOut').removeAttribute('aria-busy'); }
+  } finally { $('#chGo').disabled = false; $('#chGo').innerHTML = goBtn(false); chProg(); $('#chOut').removeAttribute('aria-busy'); }
 }
 
 function chProg() {
@@ -4971,7 +5063,8 @@ function chProg() {
   const photo = !!CH.photo || (CH.obs && CH.obs.size > 0), plot = !!$('#chPlot')?.value, done = !!CH.last && CH.doneFor === CH.photo;
   const n = done ? 3 : photo && plot ? 2 : photo ? 1 : 0;
   bar.querySelectorAll('.ck-prog-bar i').forEach((x, i) => x.classList.toggle('on', i < n));
-  $('#chProgTx').textContent = done ? 'Done: see what to do next' : n === 2 ? 'Almost there: press Check this leaf'
+  $('#chP-check').classList.toggle('ready', !!CH.photo && !done);
+  $('#chProgTx').textContent = $('#chGo').disabled ? 'Checking: this takes a few seconds' : done ? 'Done: see what to do next' : n === 2 ? 'Almost there: press Check this leaf'
     : photo ? 'Step 2 of 3: pick the plot' : 'Step 1 of 3: add a leaf photo or what you see';
 }
 
@@ -5056,7 +5149,9 @@ function renderResult(d) {
       <div class="ch-rows">${abio.map(a => `<div><span>${esc(a.name)}</span>${bar(a.score, '#7A4E26')}<span class="v">${pct(a.score)}</span>${a.evidence.length ? `<small>${esc(a.evidence.join(', ').replace(/ C\b/g, ' °C'))}</small>` : ''}</div>`).join('')}</div></div>` : ''}
     ${Object.keys(d.nearby || {}).length ? `<div class="ch-sec"><h4>Reported within 5 km in the last 14 days</h4><div class="ch-q">${Object.entries(d.nearby).map(([k, v]) => `<span class="chip bad">${esc(k)}, pressure ${pct(v)}</span>`).join('')}</div></div>` : ''}
     </details>
-    <div class="ch-foot"><span>${IC('cloud-rain')} ${esc(d.weather_source || '')}${d.sensor ? ', live sensor used' : ''}</span><span>${d.report_id ? 'Report #' + d.report_id + ', re-check in ' + d.followup_days + ' day' + (d.followup_days > 1 ? 's' : '') : ''}</span></div>`;
+    <div class="ch-foot"><span>${IC('cloud-rain')} ${esc(d.weather_source || '')}${d.sensor ? ', live sensor used' : ''}</span><span>${d.report_id ? 'Report #' + d.report_id + ', re-check in ' + d.followup_days + ' day' + (d.followup_days > 1 ? 's' : '') : ''}</span></div>
+    <button class="btn ck-again" id="chAgain" type="button">${IC('camera')}Check another leaf</button>`;
+  $('#chAgain').onclick = () => { setPhoto(null); $('#chP-check').scrollIntoView({behavior: 'smooth'}); $('#chDrop').focus({preventScroll: true}); };
   const li = $('#chListen');
   if (li) li.onclick = () => speak(`${headline(d)}. Do next: ${d.next_steps.slice(0, 3).map((s, i) => `${i + 1}, ${s.text}`).join('. ')}`, 'en');
   if (d.advisory) msgBox($('#chMsgInline'), {texts: d.advisory, lang: d.lang || 'en', reportId: d.report_id});
