@@ -63,7 +63,7 @@ The badge in the header shows **Arduino on COMx** (green) or **No sensor connect
 - **Health check:** `/api/health` shows the database in use and how many records it holds.
 - **Tests:** `python -m pytest -q tests` (runs on a temporary offline database).
 
-Experts and admins sign in to review checks and change settings; farmers don't need an account.
+Anyone can check a leaf without an account. A farmer can make a free account to get **My farm**: their own plots, checks and expert replies, which only they and the experts can see. Experts and admins sign in to review checks and change settings.
 
 ## Hardware (optional)
 
