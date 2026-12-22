@@ -200,3 +200,81 @@ def test_wrong_address_gets_a_page_and_api_calls_get_json(client):
     api = client.get("/api/health/reports/999999/advisory")
     assert api.status_code == 404 and api.json()["detail"]
     assert client.get("/favicon.ico").status_code == 200
+
+
+# ------------------------------------------------------------------ farmer accounts
+def join(client, name):
+    r = client.post("/api/auth/signup", json={"username": name, "password": "long-enough-pw", "name": name.title(), "village": "Testpura"})
+    assert r.status_code == 200, r.text
+    client.cookies.clear()                                # tests send the header; the cookie has its own test
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+
+def test_signup_rules(client):
+    ok = {"username": "ravi.k", "password": "long-enough-pw", "name": "Ravi"}
+    assert client.post("/api/auth/signup", json={**ok, "password": "short"}).status_code == 400
+    assert client.post("/api/auth/signup", json={**ok, "username": "a b"}).status_code == 400
+    assert client.post("/api/auth/signup", json={**ok, "name": " "}).status_code == 400
+    assert client.post("/api/auth/signup", json={**ok, "username": "Admin"}).status_code == 409
+    r = client.post("/api/auth/signup", json={**ok, "role": "admin"})
+    assert r.status_code == 200 and r.json()["role"] == "farmer"      # nobody can make themselves staff
+    assert client.post("/api/auth/signup", json=ok).status_code == 409
+    client.cookies.clear()
+
+
+def test_farmer_sees_only_their_own_plots_and_checks(client):
+    a, b, staff = join(client, "asha"), join(client, "babu"), token(client)
+    client.cookies.clear()
+    body = {"name": "Asha north", "village": "Hidden", "lat": 13.5, "lon": 78.5, "sensor": 1, "synthetic": 1, "user": "babu"}
+    p = client.post("/api/plots", json=body, headers=a).json()
+    assert p["user"] == "asha" and p["owner"] == "Asha" and not p["sensor"] and not p["synthetic"]
+    seen = {"observations": "white_growth,water_soaked"}              # the leaf model isn't loaded in tests, so no photo here...
+    rid = client.post("/api/health/assess", data={"plot_id": p["id"], **seen}, headers=a).json()["report_id"]
+    quick = client.post("/api/health/assess", data=seen, headers=a).json()["report_id"]      # without a plot: private too
+    db.get()["reports"].update_many({"id": {"$in": [rid, quick]}}, {"$set": {"thumb": b"jpeg", "has_photo": True}})   # ...but stored ones must be safe
+    client.post(f"/api/health/reports/{rid}/review", json={"verdict": "confirm", "note": "SECRETNOTE"}, headers=staff)
+    lists = ["/api/plots", "/api/health/map", "/api/health/reports?n=500", "/api/health/followups", "/api/health/timeline",
+             "/api/health/warnings", "/api/boot", "/api/health/labels.csv?synthetic=true"]
+    for who, sees in ((a, True), (staff, True), (b, False), ({}, False)):
+        text = "".join(client.get(u, headers=who).text for u in lists)
+        assert ("Asha north" in text) is sees and ("SECRETNOTE" in text) is sees, who
+        for i in (rid, quick):
+            for u in ("", "/photo", "/advisory"):
+                assert client.get(f"/api/health/reports/{i}{u}", headers=who).status_code == (200 if sees else 404), (i, u, who)
+        assert client.get(f"/api/health/reports?plot_id={p['id']}", headers=who).json() == [] or sees
+    mine = client.get("/api/health/map", headers=a).json()["plots"]
+    assert [x["name"] for x in mine] == ["Asha north"]                # and none of the public ones
+    for who in (b, {}):                                               # nor can others write to it or read it through a check
+        assert client.post("/api/health/assess", data={"plot_id": p["id"]}, headers=who).status_code == 404
+        assert client.post("/api/health/assess", data={"parent_id": rid}, headers=who).status_code == 404
+    assert client.post(f"/api/plots/{p['id']}", json={"name": "x"}, headers=b).status_code == 404
+    assert client.post(f"/api/plots/{p['id']}", json={"name": "Asha north 2"}, headers=a).json()["name"] == "Asha north 2"
+
+
+def test_farmers_cannot_do_staff_work(client):
+    h = join(client, "chitra")
+    assert client.post("/api/plots", json={"name": "no account"}).status_code == 401
+    assert client.post("/api/health/reports/1/review", json={"verdict": "confirm"}, headers=h).status_code == 403
+    assert client.post("/api/health/demo", json={"clear": True}, headers=h).status_code == 403
+    assert client.get("/api/farmers", headers=h).status_code == 403
+    assert client.get("/api/farmers").status_code == 401
+    assert "chitra" in [f["username"] for f in client.get("/api/farmers", headers=token(client)).json()]
+    client.cookies.clear()
+
+
+def test_session_cookie_reads_but_never_writes(client):
+    r = client.post("/api/auth/signup", json={"username": "devi", "password": "long-enough-pw", "name": "Devi"})
+    c = r.headers["set-cookie"].lower()
+    assert "httponly" in c and "samesite=lax" in c
+    assert client.get("/api/auth/me").json()["user"]["username"] == "devi"
+    assert client.post("/api/plots", json={"name": "by cookie"}).status_code == 401
+    client.post("/api/auth/logout")
+    assert client.get("/api/auth/me").json()["user"] is None
+
+
+def test_signups_from_one_address_are_limited(client):
+    h = {"X-Forwarded-For": "203.0.113.9"}
+    codes = [client.post("/api/auth/signup", json={"username": f"many{i}", "password": "long-enough-pw", "name": "M"}, headers=h).status_code
+             for i in range(auth.MAX_SIGNUPS + 1)]
+    client.cookies.clear()
+    assert codes[:-1] == [200] * auth.MAX_SIGNUPS and codes[-1] == 429

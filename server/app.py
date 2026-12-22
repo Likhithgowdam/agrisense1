@@ -412,7 +412,42 @@ def database_setup():
 # ------------------------------------------------------------------ sign-in checks
 def _who(request: Request) -> dict | None:
     h = request.headers.get("authorization", "")
-    return auth.read_token(h[7:].strip()) if h.lower().startswith("bearer ") else None
+    u = auth.read_token(h[7:].strip()) if h.lower().startswith("bearer ") else None
+    if not u and request.method == "GET" and request.cookies.get(COOKIE):    # photos, downloads and the first load can't send the header
+        u = auth.read_token(request.cookies[COOKIE])
+    return u
+
+
+COOKIE = "agri_session"
+
+
+def _signed_in(request: Request, r: dict) -> JSONResponse:
+    """The sign-in answer, plus the same token in a cookie scripts can't read. It only counts for GET requests."""
+    resp = JSONResponse(r)
+    _set_cookie(request, resp, r["token"], r["expires_in"])
+    return resp
+
+
+def _set_cookie(request: Request, resp: Response, token: str, seconds: int):
+    https = "https" in (request.headers.get("x-forwarded-proto") or request.url.scheme)
+    resp.set_cookie(COOKIE, token, max_age=seconds, httponly=True, samesite="lax", secure=https, path="/")
+
+
+def _addr(request: Request) -> str:
+    return (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
+
+
+def scope_of(request: Request) -> dict:
+    """Which plots and checks this visitor may see (see fieldbook). A farmer: their own. Visitors: the public ones."""
+    u = _who(request)
+    if u:
+        return {} if u["role"] in auth.STAFF else {"user": u["username"]}
+    return dict(fieldbook.PUBLIC) if _locked() else {}
+
+
+def member_required(request: Request):
+    """Anyone with an account."""
+    return _need(request, auth.ROLES)
 
 
 def _locked() -> bool:
@@ -429,7 +464,7 @@ def _need(request: Request, roles: tuple[str, ...]):
     if not u:
         raise HTTPException(401, "Please sign in.")
     if u["role"] not in roles:
-        raise HTTPException(403, "Only an admin can do this.")
+        raise HTTPException(403, "Only an admin can do this." if roles == ("admin",) else "Only an expert or admin can do this.")
     return u
 
 
@@ -506,19 +541,54 @@ def api_health():
 
 @app.post("/api/auth/login")
 def auth_login(request: Request, body: dict = Body(...)):
-    addr = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "")).split(",")[0].strip()
     try:
-        r = auth.login(str(body.get("username") or ""), str(body.get("password") or ""), addr)
+        r = auth.login(str(body.get("username") or ""), str(body.get("password") or ""), _addr(request))
     except auth.TooManyAttempts as e:
         raise HTTPException(429, str(e), headers={"Retry-After": str(e.wait_s)})
     if not r:
         raise HTTPException(401, "Wrong user name or password.")
-    return r
+    return _signed_in(request, r)
+
+
+@app.post("/api/auth/signup")
+def auth_signup(request: Request, body: dict = Body(...)):
+    """A farmer makes an account. Experts and admins are added by an admin."""
+    f = {k: str(body.get(k) or "") for k in ("username", "password", "name", "village")}
+    try:
+        return _signed_in(request, auth.sign_up(**f, addr=_addr(request)))
+    except auth.TooManyAttempts as e:
+        raise HTTPException(429, str(e), headers={"Retry-After": str(e.wait_s)})
+    except KeyError as e:
+        raise HTTPException(409, e.args[0])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE, path="/")
+    return resp
 
 
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     return {"user": _who(request), "sign_in_required": _locked()}
+
+
+@app.get("/api/farmers", dependencies=[Depends(staff_required)])
+def farmers_list():
+    """For experts: every farmer account with its plots, open alerts and last check."""
+    plots, out = {}, []
+    for p in fieldbook.map_view()["plots"]:
+        plots.setdefault(p["user"], []).append(p)
+    for f in auth.farmers():
+        mine = plots.get(f["username"], [])
+        last = max((p["last"]["ts"] for p in mine if p["last"]), default=None)
+        out.append(dict(username=f["username"], name=f.get("name") or f["username"], village=f.get("village") or "", plots=len(mine),
+                        alerts=sum(1 for p in mine if p["last"] and p["last"]["alert"] in ("orange", "red") and p["last"]["label"] != "Healthy"),
+                        pending=sum(1 for p in mine if p["last"] and p["last"]["status"] == "pending"), last_check=last))
+    return out
 
 
 @app.post("/api/auth/users")
@@ -1396,34 +1466,66 @@ def health_meta():
 
 
 @app.get("/api/plots")
-def plots_list():
-    return fieldbook.list_plots()
+def plots_list(request: Request):
+    return fieldbook.list_plots(scope_of(request))
 
 
-@app.post("/api/plots", dependencies=[Depends(staff_required)])
-def plots_add(body: dict = Body(...)):
-    if not (body.get("name") or "").strip():
+MAX_FARMER_PLOTS = 30
+
+
+def _farmer_plot(body: dict) -> dict:
+    """What a farmer may set on a plot, checked. The sensor node and demo flags stay with the staff."""
+    out = {k: str(body[k] or "").strip()[:60] or None for k in ("name", "village", "planted", "stage", "owner", "lang", "crop") if k in body}
+    if out.get("stage") and out["stage"] not in risk.STAGES:
+        raise HTTPException(400, "Unknown growth stage")
+    for k, lo, hi in (("lat", -90, 90), ("lon", -180, 180), ("area_acres", 0, 10000)):
+        if k in body:
+            try:
+                out[k] = None if body[k] in (None, "") else float(body[k])
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{k} must be a number")
+            if out[k] is not None and not lo <= out[k] <= hi:
+                raise HTTPException(400, f"{k} is out of range")
+    return {k: v for k, v in out.items() if v is not None or k not in ("lang", "crop")}
+
+
+@app.post("/api/plots")
+def plots_add(body: dict = Body(...), user=Depends(member_required)):
+    if not str(body.get("name") or "").strip():
         raise HTTPException(400, "Plot name is required")
+    if user and user["role"] == "farmer":
+        if len(fieldbook.list_plots({"user": user["username"]})) >= MAX_FARMER_PLOTS:
+            raise HTTPException(400, f"An account can have up to {MAX_FARMER_PLOTS} plots.")
+        p = _farmer_plot(body)
+        p["owner"] = p.get("owner") or user["name"]
+        return fieldbook.get_plot(fieldbook.add_plot(p, user["username"]))
     return fieldbook.get_plot(fieldbook.add_plot(body))
 
 
-@app.post("/api/plots/{pid}", dependencies=[Depends(staff_required)])
-def plots_update(pid: int, body: dict = Body(...)):
-    if not fieldbook.get_plot(pid):
+@app.post("/api/plots/{pid}")
+def plots_update(pid: int, body: dict = Body(...), user=Depends(member_required)):
+    farmer = user and user["role"] == "farmer"
+    if not fieldbook.get_plot(pid, {"user": user["username"]} if farmer else {}):
         raise HTTPException(404, "No such plot")
-    fieldbook.update_plot(pid, body)
+    if farmer and "name" in body and not str(body["name"] or "").strip():
+        raise HTTPException(400, "Plot name is required")
+    fieldbook.update_plot(pid, _farmer_plot(body) if farmer else body)
     return fieldbook.get_plot(pid)
 
 
 @app.post("/api/health/assess")
-async def health_assess(file: UploadFile | None = File(None), plot_id: int | None = Form(None),
+async def health_assess(request: Request, file: UploadFile | None = File(None), plot_id: int | None = Form(None),
                         stage: str | None = Form(None), observations: str = Form(""), pattern: str | None = Form(None),
                         incidence: float | None = Form(None), scenario: str | None = Form(None),
                         parent_id: int | None = Form(None), source: str = Form("web"), save: bool = Form(True)):
     """One crop-health check: optional leaf photo + plot context -> diagnosis, uncertainty, forecast, next steps."""
-    plot = fieldbook.get_plot(plot_id) if plot_id else None
+    scope, who = scope_of(request), _who(request)
+    plot = fieldbook.get_plot(plot_id, scope) if plot_id else None
     if plot_id and not plot:
         raise HTTPException(404, "No such plot")
+    if parent_id and not fieldbook.get_report(parent_id, full=False, scope=scope):
+        raise HTTPException(404, "No such report")
+    owner = plot.get("user") if plot else who["username"] if who and who["role"] == "farmer" else None
     obs = [o for o in observations.split(",") if o in risk.OBSERVATIONS]
     stage = stage or (plot or {}).get("current_stage")
     probs = quality = thumb = sev = stab = None
@@ -1457,7 +1559,7 @@ async def health_assess(file: UploadFile | None = File(None), plot_id: int | Non
     if save:
         res["report_id"] = fieldbook.add_report(dict(plot_id=plot_id, parent_id=parent_id, source=source, stage=stage,
                                                      observations=obs, pattern=pattern, incidence=incidence,
-                                                     thumb=thumb, result=res))
+                                                     thumb=thumb, result=res, user=owner))
     if sev and sev.get("overlay"):
         res["lesion"]["overlay"] = sev["overlay"]          # picture only in the reply, not stored
     res["advisory"] = {l: i18n.advisory(res, l, plot, progress=res.get("progress")) for l in i18n.LANGS}
@@ -1468,24 +1570,25 @@ async def health_assess(file: UploadFile | None = File(None), plot_id: int | Non
 
 
 @app.get("/api/health/reports")
-def health_reports(plot_id: int | None = None, status: str | None = None, n: int = 50):
-    return fieldbook.list_reports(plot_id, status, min(max(n, 1), 500))
+def health_reports(request: Request, plot_id: int | None = None, status: str | None = None, n: int = 50):
+    return fieldbook.list_reports(plot_id, status, min(max(n, 1), 500), scope_of(request))
 
 
 @app.get("/api/health/reports/{rid}")
-def health_report(rid: int):
-    r = fieldbook.get_report(rid)
+def health_report(request: Request, rid: int):
+    r = fieldbook.get_report(rid, scope=scope_of(request))
     if not r:
         raise HTTPException(404, "No such report")
     return r
 
 
 @app.get("/api/health/reports/{rid}/photo")
-def health_report_photo(rid: int):
-    b = fieldbook.report_thumb(rid)
+def health_report_photo(request: Request, rid: int):
+    b = fieldbook.report_thumb(rid, scope_of(request))
     if not b:
         raise HTTPException(404, "No photo")
-    return Response(b, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+    return Response(b, media_type="image/jpeg", headers={
+        "Cache-Control": "max-age=86400" if fieldbook.report_thumb(rid, fieldbook.PUBLIC) else "private, no-store"})
 
 
 @app.post("/api/health/reports/{rid}/review", dependencies=[Depends(staff_required)])
@@ -1526,8 +1629,8 @@ def health_review(rid: int, body: dict = Body(...)):
     return r
 
 
-def _advisory_for(rid: int, lang: str) -> tuple[str, dict]:
-    rep = fieldbook.get_report(rid, full=True)
+def _advisory_for(rid: int, lang: str, scope: dict = {}) -> tuple[str, dict]:
+    rep = fieldbook.get_report(rid, full=True, scope=scope)
     if not rep:
         raise HTTPException(404, "No such report")
     plot = fieldbook.get_plot(rep["plot_id"]) if rep["plot_id"] else None
@@ -1537,8 +1640,8 @@ def _advisory_for(rid: int, lang: str) -> tuple[str, dict]:
 
 
 @app.get("/api/health/reports/{rid}/advisory")
-def health_advisory(rid: int, lang: str = ""):
-    text, rep = _advisory_for(rid, lang)
+def health_advisory(request: Request, rid: int, lang: str = ""):
+    text, rep = _advisory_for(rid, lang, scope_of(request))
     return dict(text=text, langs=i18n.LANGS)
 
 
@@ -1611,26 +1714,29 @@ def analytics_config():
     return {"key": cfg["key"], "host": cfg["host"]} if cfg else {"key": None}
 
 
-def _plots_centre() -> tuple[float, float]:
-    pts = [(p["lat"], p["lon"]) for p in fieldbook.list_plots() if p.get("lat") is not None]
+def _plots_centre(scope: dict = fieldbook.PUBLIC) -> tuple[float, float]:
+    """Middle of the plots this person sees; a farmer without plots yet gets the public ones."""
+    pts = [(p["lat"], p["lon"]) for p in fieldbook.list_plots(scope) if p.get("lat") is not None]
+    if not pts and scope != fieldbook.PUBLIC:
+        return _plots_centre()
     if pts:
         return sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
     return hub.loc["lat"], hub.loc["lon"]
 
 
 @app.get("/api/health/plan")
-def health_plan():
+def health_plan(request: Request):
     """Today screen: risk for each of the next 3 days and the best hours to spray."""
-    lat, lon = _plots_centre()
+    lat, lon = _plots_centre(scope_of(request))
     hourly, src, now = _hourly_weather(lat, lon)
     return dict(source=src, lat=lat, lon=lon, days=risk.daily_outlook(hourly, now), spray=risk.spray_windows(hourly, now),
                 **risk.weather_now(hourly, now))
 
 
 @app.get("/api/health/outlook")
-def health_outlook():
+def health_outlook(request: Request):
     """Today screen: disease and pest risk from the next 3 days of weather, where the plots are."""
-    lat, lon = _plots_centre()
+    lat, lon = _plots_centre(scope_of(request))
     hourly, src, now = _hourly_weather(lat, lon)
     w = risk.weather_features(hourly, now)
     nxt = w.get("next") or w.get("past")
@@ -1642,18 +1748,18 @@ def health_outlook():
 
 
 @app.get("/api/health/warnings")
-def health_warnings(days: int = 14):
-    return fieldbook.recent_warnings(days)
+def health_warnings(request: Request, days: int = 14):
+    return fieldbook.recent_warnings(days, scope_of(request))
 
 
 @app.get("/api/health/timeline")
-def health_timeline(days: int = 21):
-    return fieldbook.timeline(min(max(days, 1), 90))
+def health_timeline(request: Request, days: int = 21):
+    return fieldbook.timeline(min(max(days, 1), 90), scope_of(request))
 
 
 @app.get("/api/health/labels.csv")
-def health_labels_csv(synthetic: bool = False):
-    rows = fieldbook.labelled(synthetic)
+def health_labels_csv(request: Request, synthetic: bool = False):
+    rows = fieldbook.labelled(synthetic, scope_of(request))
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["report_id", "ts", "plot", "village", "lat", "lon", "stage", "observations", "pattern", "incidence_pct",
@@ -1670,14 +1776,14 @@ def health_labels_csv(synthetic: bool = False):
 
 
 @app.get("/api/health/labels.zip")
-def health_labels_zip(synthetic: bool = False):
+def health_labels_zip(request: Request, synthetic: bool = False):
     """Expert-labelled photos in one folder per class (the layout the leaf-model training script reads) + the CSV."""
     import zipfile
-    rows = fieldbook.labelled(synthetic)
+    rows = fieldbook.labelled(synthetic, scope_of(request))
     buf = io.BytesIO()
     n = 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("labels.csv", health_labels_csv(synthetic).body)
+        z.writestr("labels.csv", health_labels_csv(request, synthetic).body)
         for r in rows:
             if r["thumb"] and r["status"] in ("confirmed", "corrected") and r["expert_label"] in risk.LABELS:
                 z.writestr(f"images/{r['expert_label'].replace(' ', '_')}/report_{r['id']}.jpg", r["thumb"])
@@ -1710,24 +1816,24 @@ def health_demo(body: dict = Body(default={})):
 
 
 @app.get("/api/health/map")
-def health_map(days: int = 14):
-    return fieldbook.map_view(days)
+def health_map(request: Request, days: int = 14):
+    return fieldbook.map_view(days, scope_of(request))
 
 
 @app.get("/api/health/followups")
-def health_followups():
-    return fieldbook.followups_due()
+def health_followups(request: Request):
+    return fieldbook.followups_due(scope=scope_of(request))
 
 
 @app.get("/api/boot")
-def boot():
+def boot(request: Request):
     """What Today, Check and Plots need at start-up, in one answer instead of five."""
-    return dict(meta=health_meta(), plots=plots_list(), map=health_map(), followups=health_followups(), warnings=health_warnings())
+    return dict(meta=health_meta(), plots=plots_list(request), map=health_map(request), followups=health_followups(request), warnings=health_warnings(request))
 
 
 @app.get("/api/boot/weather")
-def boot_weather():
-    return dict(plan=health_plan(), outlook=health_outlook())
+def boot_weather(request: Request):
+    return dict(plan=health_plan(request), outlook=health_outlook(request))
 
 
 @app.get("/api/lan")

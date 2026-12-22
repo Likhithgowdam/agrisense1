@@ -1,4 +1,4 @@
-"""Sign-in for experts and admins.
+"""Sign-in for farmers, experts and admins. A farmer makes their own account and sees only their own plots.
 
 Passwords: PBKDF2-HMAC-SHA256, a random 16-byte salt per user, 240,000 rounds.
 Tokens:    "<payload>.<signature>", payload = base64 JSON {u, r (role), exp}; signed with HMAC-SHA256 using a
@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 
@@ -21,10 +22,13 @@ from . import db
 
 ROUNDS = 240_000
 TOKEN_HOURS = 12
+FARMER_HOURS = 30 * 24                  # a farmer opens the app every few days; 12 hours would mean a new sign-in each time
 WINDOW_S = 15 * 60
 MAX_PER_USER = 5
 MAX_PER_ADDR = 20
-ROLES = ("admin", "expert")
+MAX_SIGNUPS = 15                         # new accounts from one address in an hour (a village or class may share one)
+ROLES = ("admin", "expert", "farmer")
+STAFF = ("admin", "expert")
 
 
 # ------------------------------------------------------------------ passwords
@@ -52,7 +56,7 @@ def _users():
 
 def create_user(username: str, password: str, role: str = "expert") -> dict:
     if role not in ROLES:
-        raise ValueError("role must be admin or expert")
+        raise ValueError("role must be admin, expert or farmer")
     username = username.strip().lower()
     if not username or len(password) < 8:
         raise ValueError("a user name and a password of at least 8 characters are needed")
@@ -60,6 +64,45 @@ def create_user(username: str, password: str, role: str = "expert") -> dict:
     _users().insert_one(doc)
     db.saved()
     return {"username": username, "role": role}
+
+
+def sign_up(username: str, password: str, name: str, village: str = "", addr: str = "", now: float | None = None) -> dict:
+    """A farmer's own account. ValueError for bad input, KeyError for a taken name, TooManyAttempts for a flood."""
+    from pymongo.errors import DuplicateKeyError
+    now = now or time.time()
+    username, name, village = username.strip().lower(), " ".join(name.split())[:60], " ".join(village.split())[:60]
+    if not name:
+        raise ValueError("Enter your name.")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,23}", username):
+        raise ValueError("User name: 3 to 24 letters or numbers, no spaces.")
+    if not 8 <= len(password) <= 200:
+        raise ValueError("Password: at least 8 characters.")
+    if username in ("admin", "expert", (os.environ.get("ADMIN_USER") or "admin").strip().lower()):
+        raise KeyError("That user name is taken.")
+    seen = db.get()["signups"]
+    if addr and seen.count_documents({"addr": addr, "ts": {"$gte": now - 3600}}) >= MAX_SIGNUPS:
+        raise TooManyAttempts(3600, "Too many new accounts from this network. Try again in an hour.")
+    if _users().find_one({"username": username}, {"_id": 1}):
+        raise KeyError("That user name is taken.")
+    try:
+        _users().insert_one(dict(username=username, role="farmer", name=name, village=village,
+                                 password=hash_password(password), created=now))
+    except DuplicateKeyError:
+        raise KeyError("That user name is taken.")
+    seen.insert_one({"addr": addr, "ts": now})
+    seen.delete_many({"ts": {"$lt": now - 3600}})
+    db.saved()
+    return session(username, "farmer", name, village, now)
+
+
+def session(username: str, role: str, name: str | None = None, village: str | None = None, now: float | None = None) -> dict:
+    hours = FARMER_HOURS if role == "farmer" else TOKEN_HOURS
+    return {"token": make_token(username, role, hours, now), "username": username, "role": role,
+            "name": name or username, "village": village or "", "expires_in": hours * 3600}
+
+
+def farmers() -> list[dict]:
+    return list(_users().find({"role": "farmer"}, {"_id": 0, "username": 1, "name": 1, "village": 1, "created": 1}).sort("created", -1))
 
 
 def setup_steps(d):
@@ -137,18 +180,18 @@ def read_token(token: str, now: float | None = None) -> dict | None:
         p = json.loads(_unb64(body))
         if p["exp"] < (now or time.time()):
             return None
-        u = _users().find_one({"username": p["u"]}, {"_id": 0, "role": 1})
+        u = _users().find_one({"username": p["u"]}, {"_id": 0, "role": 1, "name": 1, "village": 1})
         if not u:
             return None
-        return {"username": p["u"], "role": u["role"]}       # the role as it is now, not when the token was made
+        return {"username": p["u"], "role": u["role"], "name": u.get("name") or p["u"], "village": u.get("village") or ""}   # the role as it is now, not when the token was made
     except Exception:
         return None
 
 
 # ------------------------------------------------------------------ sign in with a limit on wrong passwords
 class TooManyAttempts(Exception):
-    def __init__(self, wait_s: int):
-        super().__init__(f"Too many wrong passwords. Try again in {max(1, wait_s // 60)} min.")
+    def __init__(self, wait_s: int, text: str | None = None):
+        super().__init__(text or f"Too many wrong passwords. Try again in {max(1, wait_s // 60)} min.")
         self.wait_s = wait_s
 
 
@@ -175,8 +218,7 @@ def login(username: str, password: str, addr: str = "", now: float | None = None
     if u and check_password(password or "", u["password"]):
         db.get()["login_fails"].delete_many({"username": username})
         db.saved()
-        return {"token": make_token(username, u["role"], now=now), "username": username, "role": u["role"],
-                "expires_in": TOKEN_HOURS * 3600}
+        return session(username, u["role"], u.get("name"), u.get("village"), now)
     if not u:
         check_password(password or "", hash_password("x", rounds=ROUNDS))   # same time for unknown names
     fails = db.get()["login_fails"]

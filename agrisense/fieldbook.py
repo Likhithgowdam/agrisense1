@@ -6,6 +6,9 @@ Collections
   reports   one document per check: photo thumbnail, observations, the engine's assessment, review status
             status: auto (no review needed) | pending (waiting for an expert) | confirmed | corrected | rejected
   warnings  outbreak warnings sent to nearby plots after an expert confirms a disease
+Who sees what: plots and reports carry `user`, the farmer account they belong to (none = public). The functions that
+answer the website take `scope`, a filter on that field: {} everything (experts), {"user": name} one farmer,
+PUBLIC for visitors. Calls without a scope are the server's own and see everything.
 An older laptop install kept these in SQLite (data/warehouse/fieldbook.db); setup() copies it over once.
 """
 from __future__ import annotations
@@ -19,6 +22,7 @@ from . import ROOT, db
 
 OLD_SQLITE = ROOT / "data" / "warehouse" / "fieldbook.db"
 NO_ID = {"_id": 0}
+PUBLIC = {"user": None}        # plots and checks that belong to no account (demo villages, quick checks)
 NO_THUMB = {"_id": 0, "thumb": 0}
 
 
@@ -92,13 +96,14 @@ def _plot(r: dict) -> dict:
 PLOT_FIELDS = ("name", "village", "crop", "lat", "lon", "area_acres", "planted", "stage", "owner", "lang", "sensor", "synthetic")
 
 
-def add_plot(p: dict) -> int:
+def add_plot(p: dict, user: str | None = None) -> int:
     vals = {k: p.get(k) for k in PLOT_FIELDS if k in p}
     vals.setdefault("created", _now())
     vals["created"] = _now()
     full = {k: None for k in PLOT_FIELDS}
     full.update(crop="tomato", lang="en", sensor=0, synthetic=0)
     full.update(vals)
+    full["user"] = user
     full["id"] = db.next_id("plots")
     _c("plots").insert_one(full)
     db.saved()
@@ -113,13 +118,13 @@ def update_plot(pid: int, p: dict):
     db.saved()
 
 
-def get_plot(pid: int) -> dict | None:
-    r = _c("plots").find_one({"id": pid}, NO_ID)
+def get_plot(pid: int, scope: dict = {}) -> dict | None:
+    r = _c("plots").find_one({"id": pid, **scope}, NO_ID)
     return _plot(r) if r else None
 
 
-def list_plots() -> list[dict]:
-    rows = list(_c("plots").find({}, NO_ID))
+def list_plots(scope: dict = {}) -> list[dict]:
+    rows = list(_c("plots").find(dict(scope), NO_ID))
     rows.sort(key=lambda r: (r.get("village") is not None, r.get("village") or "", r.get("name") or ""))
     return [_plot(r) for r in rows]
 
@@ -143,7 +148,7 @@ def add_report(r: dict) -> int:
         followup_due=r.get("followup_due") or (datetime.now() + timedelta(days=res.get("followup_days", 7))).strftime("%Y-%m-%d"),
         synthetic=int(bool(r.get("synthetic"))),
         expert_label=r.get("expert_label"), reviewer=r.get("reviewer"), reviewed_ts=r.get("reviewed_ts"),
-        chat_id=r.get("chat_id"), lang=r.get("lang"), expert_note=None,
+        chat_id=r.get("chat_id"), lang=r.get("lang"), expert_note=None, user=r.get("user"),
     )
     row["has_photo"] = row["thumb"] is not None
     row["id"] = db.next_id("reports")
@@ -179,18 +184,18 @@ def _report(r: dict, full: bool = False) -> dict:
     return d
 
 
-def get_report(rid: int, full: bool = True) -> dict | None:
-    r = _c("reports").find_one({"id": rid}, NO_THUMB)
+def get_report(rid: int, full: bool = True, scope: dict = {}) -> dict | None:
+    r = _c("reports").find_one({"id": rid, **scope}, NO_THUMB)
     return _report(_join([r])[0], full) if r else None
 
 
-def report_thumb(rid: int) -> bytes | None:
-    r = _c("reports").find_one({"id": rid}, {"_id": 0, "thumb": 1})
+def report_thumb(rid: int, scope: dict = {}) -> bytes | None:
+    r = _c("reports").find_one({"id": rid, **scope}, {"_id": 0, "thumb": 1})
     return r.get("thumb") if r else None
 
 
-def list_reports(plot_id: int | None = None, status: str | None = None, limit: int = 50) -> list[dict]:
-    q = {}
+def list_reports(plot_id: int | None = None, status: str | None = None, limit: int = 50, scope: dict = {}) -> list[dict]:
+    q = dict(scope)
     if plot_id:
         q["plot_id"] = plot_id
     if status:
@@ -212,9 +217,9 @@ def review(rid: int, verdict: str, label: str | None, note: str | None, reviewer
     return get_report(rid, full=False)
 
 
-def followups_due(on: str | None = None) -> list[dict]:
+def followups_due(on: str | None = None, scope: dict = {}) -> list[dict]:
     on = on or date.today().isoformat()
-    plots = {p["id"] for p in _c("plots").find({}, {"_id": 0, "id": 1})}
+    plots = {p["id"] for p in _c("plots").find(dict(scope), {"_id": 0, "id": 1})}
     rows = list(_c("reports").find({"plot_id": {"$in": list(plots)}}, NO_THUMB))
     latest, parents = {}, {r.get("parent_id") for r in rows if r.get("parent_id")}
     for r in _c("reports").find({}, {"_id": 0, "id": 1, "plot_id": 1, "parent_id": 1}):
@@ -273,9 +278,9 @@ def neighbour_pressure(lat, lon, exclude_plot: int | None = None, radius_km: flo
 ALERT_RANK = {"green": 0, "yellow": 1, "orange": 2, "red": 3}
 
 
-def map_view(days: int = 14) -> dict:
+def map_view(days: int = 14, scope: dict = {}) -> dict:
     """Latest status of every plot, village hotspots and a ranked scouting list."""
-    plots = list_plots()
+    plots = list_plots(scope)
     since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     latest, counts = {}, {}
     for r in _c("reports").find({}, NO_THUMB):
@@ -322,6 +327,7 @@ def map_view(days: int = 14) -> dict:
         if last and last["status"] == "pending":
             why.append("awaiting expert")
         item = dict(**{k: p[k] for k in ("id", "name", "village", "lat", "lon", "crop", "current_stage", "sensor", "area_acres")},
+                    user=p.get("user"), owner=p.get("owner"),
                     last=last, reports_recent=counts.get(p["id"], 0), nearby=nb, priority=round(pr), why=why, days_since=age)
         out.append(item)
         v = villages.setdefault(p["village"] or "-", dict(village=p["village"] or "-", plots=0, alerts=0, lat=0.0, lon=0.0, problems={}))
@@ -432,12 +438,14 @@ def make_warnings(rid: int, radius_km: float = 5.0, ts: str | None = None) -> li
     return out
 
 
-def recent_warnings(days: int = 14) -> list[dict]:
+def recent_warnings(days: int = 14, scope: dict = {}) -> list[dict]:
     since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     rows = list(_c("warnings").find({"ts": {"$gte": since}}, NO_ID))
     rows.sort(key=lambda w: (w.get("km") or 0))
     rows.sort(key=lambda w: w["ts"], reverse=True)
-    plots = {p["id"]: p for p in _c("plots").find({}, NO_ID)}
+    plots = {p["id"]: p for p in _c("plots").find(dict(scope), NO_ID)}
+    if scope:
+        rows = [w for w in rows if w.get("plot_id") in plots]
     for w in rows:
         p = plots.get(w.get("plot_id")) or {}
         w.update(plot_name=p.get("name"), plot_village=p.get("village"), owner=p.get("owner"))
@@ -449,9 +457,9 @@ def recent_warnings(days: int = 14) -> list[dict]:
 
 
 # ------------------------------------------------------------------ spread timeline & training data
-def timeline(days: int = 21) -> list[dict]:
+def timeline(days: int = 21, scope: dict = {}) -> list[dict]:
     since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-    plots = {p["id"]: p for p in _c("plots").find({"lat": {"$ne": None}}, NO_ID)}
+    plots = {p["id"]: p for p in _c("plots").find({"lat": {"$ne": None}, **scope}, NO_ID)}
     rows = []
     for r in _c("reports").find({"ts": {"$gte": since}, "plot_id": {"$in": list(plots)}},
                                 {"_id": 0, "id": 1, "ts": 1, "plot_id": 1, "label": 1, "expert_label": 1, "status": 1, "alert": 1, "stress_type": 1}):
@@ -463,9 +471,9 @@ def timeline(days: int = 21) -> list[dict]:
                  status=r["status"], alert=r["alert"] if r["status"] != "rejected" else "green") for r in rows]
 
 
-def labelled(include_synthetic: bool = False) -> list[dict]:
+def labelled(include_synthetic: bool = False, scope: dict = {}) -> list[dict]:
     """Expert-reviewed reports: the feedback loop that becomes training and validation data."""
-    q = {"status": {"$in": ["confirmed", "corrected", "rejected"]}}
+    q = {"status": {"$in": ["confirmed", "corrected", "rejected"]}, **scope}
     if not include_synthetic:
         q["synthetic"] = 0
     rows = list(_c("reports").find(q, NO_ID).sort("id", 1))
