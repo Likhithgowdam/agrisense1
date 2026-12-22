@@ -278,3 +278,15 @@ def test_signups_from_one_address_are_limited(client):
              for i in range(auth.MAX_SIGNUPS + 1)]
     client.cookies.clear()
     assert codes[:-1] == [200] * auth.MAX_SIGNUPS and codes[-1] == 429
+
+
+def test_weather_follows_the_persons_own_position(client):
+    p = client.get("/api/health/plan?lat=16.3471&lon=75.6182").json()
+    assert (p["lat"], p["lon"]) == (16.35, 75.62)                       # used, and only to about 1 km
+    assert client.get("/api/health/outlook?lat=16.3471&lon=75.6182").json()["lat"] == 16.35
+    assert client.get("/api/health/plan?lat=999&lon=0").json()["lat"] != 999
+    before = client.get("/api/bot/status").json()["location"]
+    client.post("/api/settings", json={"lat": 1, "lon": 2})             # a visitor cannot move the shared field...
+    assert client.get("/api/bot/status").json()["location"] == before
+    client.post("/api/settings", json=before, headers=token(client))    # ...but staff can set it
+    client.cookies.clear()

@@ -690,12 +690,14 @@ def calibrate(body: dict = Body(...)):
 
 
 @app.post("/api/settings")
-def settings(body: dict = Body(...)):
+def settings(request: Request, body: dict = Body(...)):
     if "crop" in body and body["crop"]:
         hub.crop = body["crop"]
     if "rain_24h" in body:
         hub.rain_24h = body["rain_24h"]
-    if body.get("lat") is not None and body.get("lon") is not None:
+    u = _who(request)
+    mine = not _locked() or bool(u and u["role"] in auth.STAFF)          # one shared field: a visitor's own place must not move it
+    if mine and body.get("lat") is not None and body.get("lon") is not None:
         lat, lon = float(body["lat"]), float(body["lon"])
         if -90 <= lat <= 90 and -180 <= lon <= 180 and (lat, lon) != (hub.loc["lat"], hub.loc["lon"]):
             hub.loc = {"lat": round(lat, 4), "lon": round(lon, 4)}
@@ -1362,6 +1364,7 @@ def symptom_map(img: Image.Image, size: int = 256, with_overlay: bool = True) ->
 from agrisense import fieldbook, i18n, risk  # noqa: E402
 
 WX_CACHE: dict = {}
+WX_KEEP = 200
 WX_DIR = ROOT / "data" / "raw" / "weather_cache"
 WX_BUSY: set = set()
 WX_LOCK = threading.Lock()
@@ -1415,6 +1418,10 @@ def _fetch_weather(lat: float, lon: float, key: str) -> tuple[list[dict], str, d
         hist = warehouse.hourly_means(72, source="arduino")
         out = (hist, "Field sensor history only (no forecast)" if hist else "No weather data (offline and no sensor history)", datetime.now())
     WX_CACHE[key] = (time.time(), *out)
+    if len(WX_CACHE) > WX_KEEP:                             # places come from visitors now: keep the newest ones only
+        for k in sorted(WX_CACHE, key=lambda k: WX_CACHE[k][0])[:WX_KEEP // 4]:
+            WX_CACHE.pop(k, None)
+            (WX_DIR / f"hourly_{k.replace(',', '_')}.json").unlink(missing_ok=True)
     WX_BUSY.discard(key)
     return out
 
@@ -1517,6 +1524,7 @@ def plots_update(pid: int, body: dict = Body(...), user=Depends(member_required)
 async def health_assess(request: Request, file: UploadFile | None = File(None), plot_id: int | None = Form(None),
                         stage: str | None = Form(None), observations: str = Form(""), pattern: str | None = Form(None),
                         incidence: float | None = Form(None), scenario: str | None = Form(None),
+                        lat: float | None = Form(None), lon: float | None = Form(None),
                         parent_id: int | None = Form(None), source: str = Form("web"), save: bool = Form(True)):
     """One crop-health check: optional leaf photo + plot context -> diagnosis, uncertainty, forecast, next steps."""
     scope, who = scope_of(request), _who(request)
@@ -1539,8 +1547,13 @@ async def health_assess(request: Request, file: UploadFile | None = File(None), 
             raise HTTPException(400, "Not an image")
         ev = _photo_evidence(img)
         quality, probs, thumb, sev, stab = ev["quality"], ev["probs"], ev["thumb"], ev["sev"], ev["stab"]
-    lat = (plot or {}).get("lat") or hub.loc["lat"]
-    lon = (plot or {}).get("lon") or hub.loc["lon"]
+    here = lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180
+    if plot and plot.get("lat") is not None and plot.get("lon") is not None:
+        lat, lon = plot["lat"], plot["lon"]
+    elif here:
+        lat, lon = round(lat, 2), round(lon, 2)                 # no plot location: the weather where the person stands
+    else:
+        lat, lon = hub.loc["lat"], hub.loc["lon"]
     hourly, wsrc, now = _hourly_weather(lat, lon, scenario)
     wfeat = risk.weather_features(hourly, now)
     sensor = None
@@ -1724,19 +1737,26 @@ def _plots_centre(scope: dict = fieldbook.PUBLIC) -> tuple[float, float]:
     return hub.loc["lat"], hub.loc["lon"]
 
 
+def _place(request: Request, lat: float | None, lon: float | None) -> tuple[float, float]:
+    """Where the weather is wanted: the person's own position if they shared it (to about 1 km), else their plots."""
+    if lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180:
+        return round(lat, 2), round(lon, 2)
+    return _plots_centre(scope_of(request))
+
+
 @app.get("/api/health/plan")
-def health_plan(request: Request):
+def health_plan(request: Request, lat: float | None = None, lon: float | None = None):
     """Today screen: risk for each of the next 3 days and the best hours to spray."""
-    lat, lon = _plots_centre(scope_of(request))
+    lat, lon = _place(request, lat, lon)
     hourly, src, now = _hourly_weather(lat, lon)
     return dict(source=src, lat=lat, lon=lon, days=risk.daily_outlook(hourly, now), spray=risk.spray_windows(hourly, now),
                 **risk.weather_now(hourly, now))
 
 
 @app.get("/api/health/outlook")
-def health_outlook(request: Request):
+def health_outlook(request: Request, lat: float | None = None, lon: float | None = None):
     """Today screen: disease and pest risk from the next 3 days of weather, where the plots are."""
-    lat, lon = _plots_centre(scope_of(request))
+    lat, lon = _place(request, lat, lon)
     hourly, src, now = _hourly_weather(lat, lon)
     w = risk.weather_features(hourly, now)
     nxt = w.get("next") or w.get("past")

@@ -2273,6 +2273,7 @@ html[data-app] .bd-nav a[aria-current=true]{background:var(--forest);border-colo
 @media (max-width:839px){html[data-app] body .td-hero .td-hi{padding-top:12px}}
 @media (max-width:340px){.ev-t :is(th,td){padding-inline:3px;font-size:13px}}
 /* my farm */
+.wx-me{margin:10px 0 0;min-height:44px}
 .mf{display:grid;gap:16px;max-width:760px;margin-inline:auto;width:100%}.mf>*{min-width:0;margin:0}.mf h2{margin:0;font-size:22px}
 .mf-who{display:flex;align-items:center;gap:12px;padding:4px}.mf-who>.ic{width:40px;height:40px;flex:none;color:var(--leaf-ink,var(--leaf))}
 .mf-who>span{flex:1;min-width:0;display:grid}.mf-who b{font-size:20px;overflow-wrap:anywhere}.mf small{color:var(--muted);font-size:14px}.mf-who .btn{flex:none}
@@ -3721,7 +3722,7 @@ function wxText(c){
     : c <= 57 ? 'Drizzle' : c === 65 ? 'Heavy rain' : c <= 67 ? 'Rain' : c <= 77 ? 'Snow'
     : c <= 82 ? 'Rain showers' : 'Thunderstorm';
 }
-const loc = store.get('agri-loc', {lat:12.97, lon:77.59});
+const loc = store.get('agri-loc', null) || store.get('agri-here', null) || {lat:12.97, lon:77.59};
 $('#lat').value = loc.lat; $('#lon').value = loc.lon;
 async function weather(){
   const lat = +$('#lat').value, lon = +$('#lon').value; store.set('agri-loc', {lat, lon});
@@ -5134,7 +5135,7 @@ function plotChanged() {
     ${p.area_acres ? `<span>${p.area_acres} acre${p.area_acres == 1 ? '' : 's'}</span>` : ''}${p.owner ? `<span>${esc(p.owner)}</span>` : ''}
     <span>${m?.last ? `Last check: <b>${esc(m.last.label)}</b> on ${esc(m.last.ts.slice(0, 10))}` : 'Not checked yet'}</span>
     ${m?.last ? alertTag(m.last.alert) : ''}
-    ${p.lat == null ? '<span>No location: weather comes from the field sensor</span>' : ''}` : '';
+    ${p.lat == null ? '<span>No plot location: uses the weather where you are</span>' : ''}` : '';
 }
 
 async function savePlot() {
@@ -5207,6 +5208,7 @@ async function runCheck(ev, parent) {
   if (CH.pattern) fd.append('pattern', CH.pattern);
   const aff = +$('#chAff').value, tot = +$('#chTot').value;
   if (tot > 0 && $('#chAff').value !== '') fd.append('incidence', Math.min(100, aff / tot * 100).toFixed(1));
+  if (HERE) { fd.append('lat', HERE.lat); fd.append('lon', HERE.lon); }          // only used when the plot has no location of its own
   if (CH.parent) fd.append('parent_id', CH.parent);
   $('#chMsg').textContent = !CH.photo && !CH.obs.size ? 'Without a photo or observations this is a weather-only risk check.' : '';
   $('#chGo').disabled = true; $('#chGo').innerHTML = goBtn(true);
@@ -5343,8 +5345,9 @@ async function loadToday() {
   $('#tdDate').textContent = now.toLocaleDateString('en-IN', {weekday: 'long', day: 'numeric', month: 'long'});
   $('#tdGo').onclick = () => APP.go('check');
   $$('#chP-today [data-to]').forEach(b => b.onclick = () => APP.go(b.dataset.to));
+  askWhere();
   loadPlan();
-  api('/api/health/outlook').then(o => {
+  api('/api/health/outlook' + hereQ()).then(o => {
     CH.outlook = o;
     const top = o.risks?.[0], w = o.weather;
     if (!w || !top) { $('#tdRisk').dataset.lv = 'none'; $('#tdRisk').innerHTML = `<small>Disease risk, next 3 days</small><div class="lvrow"><b class="lv">No forecast</b></div><p>The weather could not be loaded. Connect to the internet; plot alerts and photo checks still work.</p>`; return; }
@@ -5371,7 +5374,7 @@ async function loadToday() {
   const vs = Object.keys(vil).sort((a, b) => vil[b] - vil[a]);
   const hot = m.plots.filter(p => ['red', 'orange'].includes(p.last?.alert)).length;
   $('#tdSum').innerHTML = m.plots.length ? `${fmt(m.plots.length, 0)} plots in ${fmt(vs.length, 0)} ${vs.length === 1 ? 'village' : 'villages'}. <b>${hot ? `${fmt(hot, 0)} on red or orange` : 'None on red or orange'}</b>` : 'No plots yet. Check a leaf to add the first one.';
-  if (vs.length) $('#tdWxLoc').textContent = vs.length > 1 ? `${vs[0]} and ${vs.length - 1} more` : vs[0];
+  if (useHere()) $('#tdWxLoc').textContent = 'Your location'; else if (vs.length) $('#tdWxLoc').textContent = vs.length > 1 ? `${vs[0]} and ${vs.length - 1} more` : vs[0];
   const ranked = [...m.plots].sort((a, b) => b.priority - a.priority);
   if (navigator.connection?.saveData) { $('#tdFarm').hidden = true; $('.td-hero').classList.add('no3d'); }
   else (window.requestIdleCallback || (f => setTimeout(f, 300)))(() => import('/static/farm3d.js').then(f => f.mountFarm($('#tdFarm'), ranked)).catch(() => { $('#tdFarm').hidden = true; $('.td-hero').classList.add('no3d'); }));
@@ -5398,8 +5401,8 @@ function sunTimes(lat, lon, day = new Date()) {
 }
 const hm = d => d.toLocaleTimeString('en-IN', {hour: 'numeric', minute: '2-digit'}).replace(/\s?([AP]M)/i, (_, x) => ' ' + x.toLowerCase());
 function renderWx(p) {
-  const box = $('#tdWx'), w = p.now, d0 = p.days?.[0], loc = $('#tdWxLoc').textContent;
-  const top = `<div class="wx-top"><span class="wx-loc"><svg class="ic" aria-hidden="true"><use href="#i-map-pin"/></svg><span id="tdWxLoc">${esc(loc)}</span></span><small class="wx-src">${p.source && /cache|saved/i.test(p.source) ? 'Saved forecast' : 'Forecast'}</small></div>`;
+  const box = $('#tdWx'), w = p.now, d0 = p.days?.[0], loc = useHere() ? 'Your location' : $('#tdWxLoc').textContent;
+  const top = `<div class="wx-top"><span class="wx-loc"><svg class="ic" aria-hidden="true"><use href="#i-map-pin"/></svg><span id="tdWxLoc">${esc(loc)}</span></span><small class="wx-src">${p.source && /cache|saved/i.test(p.source) ? 'Saved forecast' : 'Forecast'}</small></div>${HERE || (isFarmer() && CH.plots.some(x => x.lat != null)) ? '' : '<button class="btn wx-me" id="wxMe" type="button" onclick="findMe(true)">Use my location</button>'}`;
   box.removeAttribute('aria-busy');
   if (!w) { box.innerHTML = top + '<p class="hint">No forecast right now. Connect to the internet; photo checks and plot alerts still work.</p>'; return; }
   const hr = new Date(w.time).getHours(), night = hr < 6 || hr >= 19, rainSoon = (p.hours || []).some(h => h.rain > .2);
@@ -5427,7 +5430,7 @@ function renderWx(p) {
 async function loadPlan() {
   $('#tdShare').onclick = sharePlan;
   let p;
-  try { p = await api('/api/health/plan'); }
+  try { p = await api('/api/health/plan' + hereQ()); }
   catch (e) {
     $('#tdDays').innerHTML = `<p class="hint" style="grid-column:1/-1">The forecast could not be loaded. ${esc(e.message)}</p>`;
     $('#tdSpray').innerHTML = ''; ['#tdDays', '#tdSpray'].forEach(i => $(i).removeAttribute('aria-busy')); renderWx({}); return;
@@ -5553,7 +5556,9 @@ async function loadMap() {
     }
     const plots = drawMap(0);
     const pts = plots.map(p => [p.lat, p.lon]);
-    if (pts.length) CH.map.fitBounds(pts, {padding: [30, 30], maxZoom: 13}); else CH.map.setView([13.1, 78.1], 10);
+    if (pts.length) CH.map.fitBounds(pts, {padding: [30, 30], maxZoom: 13}); else CH.map.setView(HERE ? [HERE.lat, HERE.lon] : [13.1, 78.1], HERE ? 12 : 10);
+    CH.meDot?.remove();
+    if (HERE) CH.meDot = L.circleMarker([HERE.lat, HERE.lon], {radius: 8, color: '#FCFDFB', weight: 3, fillColor: '#3E5EB7', fillOpacity: 1}).bindTooltip('You are near here').addTo(CH.map);
     setTimeout(() => CH.map.invalidateSize(), 50);
   }
   $('#chVill').innerHTML = m.villages.map(v => `<span class="${v.hotspot ? 'hot' : ''}">${v.hotspot ? 'Hotspot: ' : ''}${esc(v.village)}, ${v.alerts} of ${v.plots} alerting</span>`).join('');
@@ -5586,6 +5591,28 @@ function orderRoute(start, stops) {
       const before = KM(a, b) + (d ? KM(c, d) : 0), after = KM(a, c) + (d ? KM(b, d) : 0);
       if (after < before - 1e-6) { out.splice(i, j - i + 1, ...out.slice(i, j + 1).reverse()); improved = true; } } }
   return out;
+}
+/* the person's real position: asked for once, kept on this phone, sent to about 1 km. Used for the weather and for checks without a plot location */
+let HERE = store.get('agri-here', null);
+const useHere = () => HERE && !(isFarmer() && CH.plots.some(p => p.lat != null));      // a farmer's own plots matter more than where they stand
+const hereQ = () => useHere() ? `?lat=${HERE.lat}&lon=${HERE.lon}` : '';
+const near = (la, lo) => ({lat: Math.round(la * 100) / 100, lon: Math.round(lo * 100) / 100});
+async function findMe(byHand) {
+  if (findMe.busy) return; findMe.busy = true;
+  const b = $('#wxMe'); if (b) { b.disabled = true; b.textContent = 'Finding you…'; }
+  try {
+    const h = near(...await myPosition()), moved = !HERE || h.lat !== HERE.lat || h.lon !== HERE.lon;
+    HERE = h; store.set('agri-here', h);
+    if (moved) { $('#lat').value = h.lat; $('#lon').value = h.lon; if (CH.pane === 'today') loadToday(); if (loaded.live) weather(); }
+    if (byHand) toast('Using your location');
+  } catch (e) {
+    if (/refused|denied/i.test(e.message) && HERE) { HERE = null; store.set('agri-here', null); loadToday(); }     // permission taken back: forget it
+    if (byHand) toast(e.message + ' You can allow it in the phone or browser settings.');
+  } finally { findMe.busy = false; const x = $('#wxMe'); if (x) { x.disabled = false; x.textContent = 'Use my location'; } }
+}
+function askWhere() {                                       // on Today: refresh a known position, ask a new person once
+  if (askWhere.done) return; askWhere.done = true;
+  if (HERE || !store.get('agri-asked', false)) { store.set('agri-asked', true); findMe(false); }
 }
 function myPosition() {
   if (window.AgriApp?.getLocation) return appLocation();
