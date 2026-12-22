@@ -8,8 +8,8 @@ object Prefs {
     private const val FILE = "agrisense"
     private const val KEY_SERVER = "server"
 
-    /** The hosted AgriSense (Hugging Face Space). Change it here if your Space has another address. */
-    const val CLOUD = "https://likhithgowdam-agrisense.hf.space"
+    /** The hosted AgriSense (on Render). Change it here if the server moves. */
+    const val CLOUD = "https://agrisense-uvoj.onrender.com"
 
     fun server(context: Context): String =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_SERVER, null) ?: CLOUD

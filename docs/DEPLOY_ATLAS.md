@@ -1,4 +1,4 @@
-# Online database: MongoDB Atlas + the Hugging Face Space
+# Online database: MongoDB Atlas + Render
 
 AgriSense keeps its field book (plots, leaf checks, expert reviews, outbreak warnings) and its sign-in users in MongoDB.
 
@@ -10,31 +10,38 @@ The live sensor log (every 2 seconds from the Arduino) stays in the laptop's SQL
 ## 1. Create the Atlas cluster (free)
 
 1. Go to https://cloud.mongodb.com and sign up (Google sign-in works).
-2. **Create** a cluster: choose **M0 (Free)**, provider **AWS**, region **N. Virginia (us-east-1)**. The Space runs in the US, so a US region keeps each database call short. Name it `agrisense` and click **Create Deployment**.
+2. **Create** a cluster: choose **M0 (Free)**, provider **AWS**, region **N. Virginia (us-east-1)**. The server runs in Virginia, so the same region keeps each database call short. Name it `agrisense` and click **Create Deployment**.
 3. **Database user**: in the pop-up (or **Security > Database Access > Add New Database User**):
    - Authentication: Password
    - User name: `agrisense-app`
-   - Click **Autogenerate Secure Password** and copy it somewhere safe.
+   - Password: 20 or more letters and numbers, no symbols. Save it somewhere safe.
    - Built-in role: **Read and write to any database**.
-4. **Network access**: **Security > Network Access > Add IP Address > Allow Access from Anywhere** (`0.0.0.0/0`), then **Confirm**. A Space has no fixed address, so this is needed. The database user's password is what protects the data.
+4. **Network access**: **Security > Network Access > Add IP Address > Allow Access from Anywhere** (`0.0.0.0/0`), then **Confirm**. A free server has no fixed address, so this is needed. The database user's password is what protects the data.
 5. **Connection link**: **Database > Connect > Drivers > Python**. Copy the link. It looks like:
    `mongodb+srv://agrisense-app:<db_password>@agrisense.xxxxx.mongodb.net/?retryWrites=true&w=majority&appName=agrisense`
    - Replace `<db_password>` with the password from step 3.
    - Put the database name after `.net/`: `...mongodb.net/agrisense?retryWrites=true&w=majority&appName=agrisense`
 
-## 2. Give the link to the Space (as secrets, never in code)
+## 2. Put the server on Render (free)
 
-On https://huggingface.co/spaces/YOUR-NAME/agrisense open **Settings > Variables and secrets > New secret**:
+1. Sign up at https://render.com with GitHub and allow access to the repo.
+2. **New > Blueprint**, pick the repo. `render.yaml` sets the free plan, Docker and the Virginia region.
+3. Fill in the two values (they stay in Render, never in the code):
 
 | Name | Value |
 |---|---|
 | `MONGODB_URI` | the link from step 1.5 |
-| `ADMIN_PASSWORD` | a password of at least 8 characters for the admin |
-| `ADMIN_USER` | optional; the admin's user name (default `admin`) |
+| `ADMIN_PASSWORD` | a password of at least 8 characters for the admin (user name `admin`) |
 
-Then **Settings > Factory reboot** (or push a new version with `deploy_hf.bat`).
+4. **Deploy Blueprint**. Later changes to the values: the service's **Environment** page.
 
-Check it: open `https://YOUR-NAME-agrisense.hf.space/api/health`. It should say `"db": "mongodb"` and show a record count. The Space's log shows `[db] MongoDB Atlas: ... records`.
+If the log says `Username and password must be escaped`, the database password contains `@`, `:` or `%`. Set one with only letters and numbers.
+
+Check it: open https://agrisense-uvoj.onrender.com/api/health. It should say `"db": "mongodb"` and show a record count.
+
+The free plan has 512 MB of memory and sleeps after 15 minutes without visitors; the next visit takes about a minute. Open the site a few minutes before a demo.
+
+(Hugging Face Docker Spaces also work with `deploy_hf.bat`, but need a paid Hugging Face plan.)
 
 On the first start the server creates the indexes, the admin user and the sign-in secret. A lock in the database makes sure this happens once even if two copies start together. Every later start skips it.
 
@@ -58,7 +65,7 @@ Online, sign-in is always on. On the laptop with no `ADMIN_PASSWORD`, these acti
 **Add an expert** (PowerShell, after signing in as admin):
 
 ```powershell
-$base = "https://YOUR-NAME-agrisense.hf.space"
+$base = "https://agrisense-uvoj.onrender.com"
 $t = (Invoke-RestMethod "$base/api/auth/login" -Method Post -ContentType "application/json" -Body '{"username":"admin","password":"YOUR-ADMIN-PASSWORD"}').token
 Invoke-RestMethod "$base/api/auth/users" -Method Post -ContentType "application/json" -Headers @{Authorization="Bearer $t"} -Body '{"username":"ravi","password":"a-long-password","role":"expert"}'
 ```
@@ -97,7 +104,7 @@ git add .
 git status          # check: no .env, no data/warehouse files, no *.json settings with tokens
 git commit -m "AgriSense: MongoDB Atlas field book, sign-in, tests"
 git branch -M main
-git remote add origin https://github.com/Likhithgowdam/agrisense.git
+git remote add origin https://github.com/Likhithgowdam/agrisense1.git
 git push -u origin main
 ```
 
@@ -105,10 +112,10 @@ git push -u origin main
 
 ## 6. Android app
 
-The app opens the online Space by default. The address is set in one place:
+The app opens the online server by default. The address is set in one place:
 `android/app/src/main/java/com/agrisense/fieldlab/Prefs.kt` → `CLOUD`.
 
-If your Space has another name, change `CLOUD` and rebuild the APK.
+If the server's address changes, change `CLOUD` and rebuild the APK.
 
 To use the laptop instead, open **More > Server address** in the app and type the laptop's address, for example `192.168.1.5:8000`. **Use the online server** switches back.
 

@@ -1,6 +1,6 @@
 # AgriSense demo video script (about 2 minutes 45 seconds)
 
-**Record:** phone screen (Android app or the Hugging Face link in Chrome) plus a few seconds of laptop screen. Speak slowly; one idea per shot.
+**Record:** phone screen (Android app or https://agrisense-uvoj.onrender.com in Chrome) plus a few seconds of laptop screen. Speak slowly; one idea per shot.
 
 **Before you record**
 - Open the live link a few minutes early so the Space is awake.

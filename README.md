@@ -6,7 +6,7 @@ An Arduino in the field sends temperature, humidity and soil readings every 2 se
 
 No Arduino? The dashboard still opens and shows sample readings so you can look around; alerts and crop-health checks only use real sensor data.
 
-**Try it online:** [your Space link] (runs the sensor simulator)
+**Try it online:** https://agrisense-uvoj.onrender.com (runs the sensor simulator; the first visit after a quiet spell takes about a minute to wake up)
 
 ![Live field](docs/screenshots/live.jpg)
 
@@ -34,8 +34,8 @@ Optional extras: a **Telegram bot** (via [n8n](https://n8n.io)) for status, weat
 You need **Python 3.11 or newer**.
 
 ```bash
-git clone https://github.com/Likhithgowdam/agrisense.git
-cd agrisense
+git clone https://github.com/Likhithgowdam/agrisense1.git
+cd agrisense1
 python -m venv .venv
 # Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
@@ -58,8 +58,8 @@ The badge in the header shows **Arduino on COMx** (green) or **No sensor connect
 
 ## Put it online
 
-- **Server:** a free Hugging Face Space (Docker). Double-click `deploy_hf.bat`, paste a Hugging Face write token, and it uploads the project; the Space builds and gives you a link like `https://YOUR-NAME-agrisense.hf.space`.
-- **Database:** add the `MONGODB_URI` and `ADMIN_PASSWORD` secrets to the Space so plots, checks and reviews are kept in MongoDB Atlas and survive restarts. Step by step: [docs/DEPLOY_ATLAS.md](docs/DEPLOY_ATLAS.md).
+- **Server:** a free Docker web service on [Render](https://render.com), described by `render.yaml` (New > Blueprint > pick this repo). It rebuilds on every push to `main`. The free plan has 512 MB of memory and sleeps after 15 quiet minutes.
+- **Database:** add the `MONGODB_URI` and `ADMIN_PASSWORD` values in Render so plots, checks and reviews are kept in MongoDB Atlas and survive restarts. Step by step: [docs/DEPLOY_ATLAS.md](docs/DEPLOY_ATLAS.md).
 - **Health check:** `/api/health` shows the database in use and how many records it holds.
 - **Tests:** `python -m pytest -q tests` (runs on a temporary offline database).
 

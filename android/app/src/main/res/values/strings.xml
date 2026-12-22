@@ -4,7 +4,7 @@
     <string name="setup_body">The app uses the online AgriSense server, so it works anywhere with internet.\n\nTo use your laptop instead (for the live field sensors, or with no internet), run on the laptop:\n\npython server/app.py --host 0.0.0.0\n\nConnect this phone to the same Wi-Fi and type the laptop\'s address, for example 192.168.1.5:8000.</string>
     <string name="setup_cloud">Use the online server</string>
     <string name="setup_hint">Server address</string>
-    <string name="setup_helper">For example 192.168.1.5:8000 or https://your-demo.hf.space</string>
+    <string name="setup_helper">For example 192.168.1.5:8000 or https://agrisense-uvoj.onrender.com</string>
     <string name="setup_connect">Connect</string>
     <string name="setup_checking">Checking…</string>
     <string name="setup_empty">Type the server address</string>
