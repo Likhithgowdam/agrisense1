@@ -31,7 +31,7 @@ The live sensor log (every 2 seconds from the Arduino) stays in the laptop's SQL
 | Name | Value |
 |---|---|
 | `MONGODB_URI` | the link from step 1.5 |
-| `ADMIN_PASSWORD` | a password of at least 8 characters for the admin (user name `admin`) |
+| `ADMIN_PASSWORD` | a password of at least 8 characters for the admin (user name `admin`). Forgot it? Change the value here and redeploy |
 
 Only if the Telegram workflow (n8n) should use the online server: add `BOT_KEY` with a long random value on Render, and send the same value as an `X-Bot-Key` header from the n8n HTTP nodes. Without it the bot routes stay closed online.
 

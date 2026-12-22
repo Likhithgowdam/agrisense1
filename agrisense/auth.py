@@ -76,17 +76,28 @@ def setup_steps(d):
 
 
 def ensure_admin_from_env():
-    """A database set up before ADMIN_PASSWORD existed still gets its admin (insert is unique on username)."""
+    """The admin follows ADMIN_PASSWORD: created if missing, and given the new password when the value on
+    the server changes (how a forgotten password is reset). The same value again changes nothing."""
     pw = os.environ.get("ADMIN_PASSWORD", "")
-    if not pw or _users().find_one({"role": "admin"}):
+    if not pw:
         return
-    from pymongo.errors import DuplicateKeyError
-    try:
-        _users().insert_one(dict(username=(os.environ.get("ADMIN_USER") or "admin").strip().lower(), role="admin",
-                                 password=hash_password(pw), created=time.time()))
-        db.saved()
-    except DuplicateKeyError:
-        pass
+    meta, name = db.get()["meta"], (os.environ.get("ADMIN_USER") or "admin").strip().lower()
+    seen = meta.find_one({"_id": "admin_env"})
+    if seen and has_admin() and check_password(pw, seen["password"]):
+        return
+    h, u = hash_password(pw), _users().find_one({"username": name})
+    if u:
+        _users().update_one({"username": name}, {"$set": {"role": "admin", "password": h}})
+        if not check_password(pw, u["password"]):
+            print(f"[auth] '{name}' now has the new ADMIN_PASSWORD")
+    else:
+        from pymongo.errors import DuplicateKeyError
+        try:
+            _users().insert_one(dict(username=name, role="admin", password=h, created=time.time()))
+        except DuplicateKeyError:
+            pass
+    meta.update_one({"_id": "admin_env"}, {"$set": {"password": h}}, upsert=True)
+    db.saved()
 
 
 def has_admin() -> bool:

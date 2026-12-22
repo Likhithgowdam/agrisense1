@@ -179,3 +179,16 @@ def test_bot_routes_need_a_key_online(client, monkeypatch):
     monkeypatch.setenv("BOT_KEY", "k" * 24)
     assert client.get("/api/bot/outbox", headers={"X-Bot-Key": "wrong"}).status_code == 403
     assert client.get("/api/bot/outbox", headers={"X-Bot-Key": "k" * 24}).status_code == 200
+
+
+def test_changing_admin_password_on_the_server_resets_it(client, monkeypatch):
+    def stored(pw):
+        return auth.check_password(pw, db.get()["users"].find_one({"username": "admin"})["password"])
+    monkeypatch.setenv("ADMIN_PASSWORD", "a-brand-new-one")
+    auth.ensure_admin_from_env()
+    assert stored("a-brand-new-one") and not stored("test-admin-pass")
+    monkeypatch.setenv("ADMIN_PASSWORD", "test-admin-pass")
+    auth.ensure_admin_from_env()
+    before = db.get()["users"].find_one({"username": "admin"})["password"]
+    auth.ensure_admin_from_env()                       # same value again: nothing changes
+    assert stored("test-admin-pass") and db.get()["users"].find_one({"username": "admin"})["password"] == before
