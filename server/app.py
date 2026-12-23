@@ -11,6 +11,7 @@ import json
 import math
 import os
 import random
+import secrets
 import sys
 import threading
 import time
@@ -1392,6 +1393,37 @@ def _hourly_weather(lat: float, lon: float, scenario: str | None = None) -> tupl
         return _fetch_weather(lat, lon, key)
 
 
+def src_live(src: str) -> bool:
+    return src.startswith("Open-Meteo (live)")
+
+
+WX_SENT: dict = {}          # forecasts a visitor's own browser fetched, used only for that visitor's requests
+
+
+def _sent_weather(js: dict) -> tuple[list[dict], str, datetime]:
+    """Check a forecast that came from a browser before using it. Raises ValueError when it is not one."""
+    from datetime import timezone, timedelta as _td
+    h, offset = js.get("hourly"), js.get("utc_offset_seconds", 0)
+    if not isinstance(h, dict) or not isinstance(offset, int) or abs(offset) > 14 * 3600:
+        raise ValueError("not a forecast")
+    limits = dict(temperature_2m=(-60, 60), relative_humidity_2m=(0, 100), precipitation=(0, 500), wind_speed_10m=(0, 400))
+    times = h.get("time")
+    if not isinstance(times, list) or not 24 <= len(times) <= 240:
+        raise ValueError("wrong number of hours")
+    clean = dict(time=[datetime.fromisoformat(str(t)[:16]).isoformat(timespec="minutes") for t in times])
+    for k, (lo, hi) in limits.items():
+        v = h.get(k)
+        if not isinstance(v, list) or len(v) != len(times):
+            raise ValueError(f"{k} is missing")
+        if any(x is not None and (isinstance(x, bool) or not isinstance(x, (int, float)) or not lo <= x <= hi) for x in v):
+            raise ValueError(f"{k} is out of range")
+        clean[k] = v
+    now = datetime.now(timezone.utc).replace(tzinfo=None) + _td(seconds=offset)
+    if not clean["time"][0] <= now.isoformat() <= clean["time"][-1]:
+        raise ValueError("not today's forecast")
+    return risk.hourly_from_open_meteo(dict(hourly=clean)), "Open-Meteo (live), loaded by your browser", now
+
+
 def _fetch_weather(lat: float, lon: float, key: str) -> tuple[list[dict], str, datetime]:
     disk = WX_DIR / f"hourly_{key.replace(',', '_')}.json"
     try:
@@ -1417,7 +1449,8 @@ def _fetch_weather(lat: float, lon: float, key: str) -> tuple[list[dict], str, d
     else:
         hist = warehouse.hourly_means(72, source="arduino")
         out = (hist, "Field sensor history only (no forecast)" if hist else "No weather data (offline and no sensor history)", datetime.now())
-    WX_CACHE[key] = (time.time(), *out)
+    # a failed download is tried again after 10 minutes, not after an hour
+    WX_CACHE[key] = (time.time() - (0 if src_live(out[1]) else 3000), *out)
     if len(WX_CACHE) > WX_KEEP:                             # places come from visitors now: keep the newest ones only
         for k in sorted(WX_CACHE, key=lambda k: WX_CACHE[k][0])[:WX_KEEP // 4]:
             WX_CACHE.pop(k, None)
@@ -1525,7 +1558,8 @@ async def health_assess(request: Request, file: UploadFile | None = File(None), 
                         stage: str | None = Form(None), observations: str = Form(""), pattern: str | None = Form(None),
                         incidence: float | None = Form(None), scenario: str | None = Form(None),
                         lat: float | None = Form(None), lon: float | None = Form(None),
-                        parent_id: int | None = Form(None), source: str = Form("web"), save: bool = Form(True)):
+                        parent_id: int | None = Form(None), source: str = Form("web"), save: bool = Form(True),
+                        wx: str | None = Form(None)):
     """One crop-health check: optional leaf photo + plot context -> diagnosis, uncertainty, forecast, next steps."""
     scope, who = scope_of(request), _who(request)
     plot = fieldbook.get_plot(plot_id, scope) if plot_id else None
@@ -1555,6 +1589,10 @@ async def health_assess(request: Request, file: UploadFile | None = File(None), 
     else:
         lat, lon = hub.loc["lat"], hub.loc["lon"]
     hourly, wsrc, now = _hourly_weather(lat, lon, scenario)
+    sent = WX_SENT.get(wx) if wx else None
+    if sent and not scenario and "Open-Meteo" not in wsrc and time.time() - sent[0] < 3600 \
+            and abs(sent[1] - lat) < 0.1 and abs(sent[2] - lon) < 0.1:
+        hourly, wsrc, now = sent[3]
     wfeat = risk.weather_features(hourly, now)
     sensor = None
     if (plot is None or plot.get("sensor")) and hub.latest and hub.source == "arduino":   # real readings only
@@ -1744,20 +1782,12 @@ def _place(request: Request, lat: float | None, lon: float | None) -> tuple[floa
     return _plots_centre(scope_of(request))
 
 
-@app.get("/api/health/plan")
-def health_plan(request: Request, lat: float | None = None, lon: float | None = None):
-    """Today screen: risk for each of the next 3 days and the best hours to spray."""
-    lat, lon = _place(request, lat, lon)
-    hourly, src, now = _hourly_weather(lat, lon)
+def _plan(lat, lon, hourly, src, now) -> dict:
     return dict(source=src, lat=lat, lon=lon, days=risk.daily_outlook(hourly, now), spray=risk.spray_windows(hourly, now),
                 **risk.weather_now(hourly, now))
 
 
-@app.get("/api/health/outlook")
-def health_outlook(request: Request, lat: float | None = None, lon: float | None = None):
-    """Today screen: disease and pest risk from the next 3 days of weather, where the plots are."""
-    lat, lon = _place(request, lat, lon)
-    hourly, src, now = _hourly_weather(lat, lon)
+def _outlook(lat, lon, hourly, src, now) -> dict:
     w = risk.weather_features(hourly, now)
     nxt = w.get("next") or w.get("past")
     risks = sorted(({"name": k, "score": v, "why": why.replace(" C", " °C")} for k, (v, why) in risk.weather_risk(nxt).items()),
@@ -1765,6 +1795,37 @@ def health_outlook(request: Request, lat: float | None = None, lon: float | None
     return dict(source=src, forecast=bool(w.get("next")), lat=round(lat, 3), lon=round(lon, 3),
                 weather={k: nxt.get(k) for k in ("t_mean", "t_max", "t_min", "rh_mean", "wet_hours_per_day", "rain_mm")} if nxt else None,
                 risks=risks[:4])
+
+
+@app.get("/api/health/plan")
+def health_plan(request: Request, lat: float | None = None, lon: float | None = None):
+    """Today screen: risk for each of the next 3 days and the best hours to spray."""
+    lat, lon = _place(request, lat, lon)
+    return _plan(lat, lon, *_hourly_weather(lat, lon))
+
+
+@app.get("/api/health/outlook")
+def health_outlook(request: Request, lat: float | None = None, lon: float | None = None):
+    """Today screen: disease and pest risk from the next 3 days of weather, where the plots are."""
+    lat, lon = _place(request, lat, lon)
+    return _outlook(lat, lon, *_hourly_weather(lat, lon))
+
+
+@app.post("/api/health/weather")
+def health_weather(lat: float = Body(...), lon: float = Body(...), data: dict = Body(...)):
+    """The forecast service sometimes refuses this server, because free hosting shares one address between many sites.
+    The page then loads the forecast itself and sends it here. It is only used for the sender, never for other visitors."""
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise HTTPException(400, "Not a place")
+    try:
+        got = _sent_weather(data)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, f"Not a usable forecast: {e}")
+    wid = secrets.token_urlsafe(12)
+    WX_SENT[wid] = (time.time(), lat, lon, got)
+    while len(WX_SENT) > WX_KEEP:
+        WX_SENT.pop(next(iter(WX_SENT)), None)
+    return dict(id=wid, plan=_plan(lat, lon, *got), outlook=_outlook(lat, lon, *got))
 
 
 @app.get("/api/health/warnings")

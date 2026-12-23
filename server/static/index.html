@@ -1950,7 +1950,7 @@ html[data-app] header::after{content:"";position:absolute;left:0;right:0;bottom:
     @keyframes sx-hi{to{transform:translateY(-34px);opacity:.15}}
     @keyframes sx-farm{to{transform:translateY(46px) scale(.86);opacity:.35}}
     :is(.td-main,.td-side,main .tab) :is(.card,.ca-card,.tp-day,.tp-sp,.td-row,.td-tiles button,.ch-q,.ch-fu,.ev-card,.sv-k),
-    .td-go,.td-risk{animation:sx-in linear both;animation-timeline:view();animation-range:entry 0% entry 36%}
+    .td-go,.td-risk{animation:sx-in linear both;animation-timeline:view();animation-range:entry 0% entry min(36%,160px)}
     @keyframes sx-in{from{opacity:0;transform:translateY(22px) scale(.98)}}
   }
 }
@@ -5218,6 +5218,11 @@ async function runCheck(ev, parent) {
   if (sent && innerWidth < 980) $('#chFrame').scrollIntoView({behavior: 'smooth', block: 'center'});
   $('#chOut').innerHTML = `<div class="ch-skel"><div style="height:110px"></div><div style="height:60px"></div><div style="height:150px"></div><p>${CH.photo ? 'Checking the photo, ' : ''}reading the weather and combining the evidence…</p></div>`;
   try {
+    if (ownWx.need) {
+      const pl = CH.plots.find(x => x.id == pid), at = pl?.lat != null ? pl : HERE || CH.plan;
+      const w = at?.lat != null ? await browserWx(at.lat, at.lon) : null;
+      if (w) fd.append('wx', w.id);
+    }
     const r = await fetch('/api/health/assess', {method: 'POST', body: fd, headers: authToken.get() ? {Authorization: 'Bearer ' + authToken.get()} : {}});
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || r.statusText);
@@ -5347,7 +5352,7 @@ async function loadToday() {
   $$('#chP-today [data-to]').forEach(b => b.onclick = () => APP.go(b.dataset.to));
   askWhere();
   loadPlan();
-  api('/api/health/outlook' + hereQ()).then(o => {
+  api('/api/health/outlook' + hereQ()).then(async o => o.forecast ? o : (await browserWx(o.lat, o.lon))?.outlook || o).then(o => {
     CH.outlook = o;
     const top = o.risks?.[0], w = o.weather;
     if (!w || !top) { $('#tdRisk').dataset.lv = 'none'; $('#tdRisk').innerHTML = `<small>Disease risk, next 3 days</small><div class="lvrow"><b class="lv">No forecast</b></div><p>The weather could not be loaded. Connect to the internet; plot alerts and photo checks still work.</p>`; return; }
@@ -5373,7 +5378,7 @@ async function loadToday() {
   const vil = {}; m.plots.forEach(p => p.village && (vil[p.village] = (vil[p.village] || 0) + 1));
   const vs = Object.keys(vil).sort((a, b) => vil[b] - vil[a]);
   const hot = m.plots.filter(p => ['red', 'orange'].includes(p.last?.alert)).length;
-  $('#tdSum').innerHTML = m.plots.length ? `${fmt(m.plots.length, 0)} plots in ${fmt(vs.length, 0)} ${vs.length === 1 ? 'village' : 'villages'}. <b>${hot ? `${fmt(hot, 0)} on red or orange` : 'None on red or orange'}</b>` : 'No plots yet. Check a leaf to add the first one.';
+  $('#tdSum').innerHTML = m.plots.length ? `${fmt(m.plots.length, 0)} ${m.plots.length === 1 ? 'plot' : 'plots'} in ${fmt(vs.length, 0)} ${vs.length === 1 ? 'village' : 'villages'}. <b>${hot ? `${fmt(hot, 0)} on red or orange` : 'None on red or orange'}</b>` : 'No plots yet. Check a leaf to add the first one.';
   if (useHere()) $('#tdWxLoc').textContent = 'Your location'; else if (vs.length) $('#tdWxLoc').textContent = vs.length > 1 ? `${vs[0]} and ${vs.length - 1} more` : vs[0];
   const ranked = [...m.plots].sort((a, b) => b.priority - a.priority);
   if (navigator.connection?.saveData) { $('#tdFarm').hidden = true; $('.td-hero').classList.add('no3d'); }
@@ -5427,10 +5432,28 @@ function renderWx(p) {
     ${arc}<p class="wx-tip"><svg class="ic" aria-hidden="true"><use href="#i-${sw ? 'cloud-sun' : 'warning'}"/></svg>${esc(tip)}</p>`;
   countUpText(box.querySelector('.wx-temp'), 700);
 }
+/* The forecast service sometimes refuses the server (free hosting shares one address between many sites).
+   Then this browser loads the forecast itself and the server works out the risk from it, for this person only. */
+const ownWx = {need: false, got: {}};
+function browserWx(lat, lon) {
+  ownWx.need = true;
+  lat = Math.round(lat * 100) / 100; lon = Math.round(lon * 100) / 100;
+  const k = lat + ',' + lon, h = ownWx.got[k];
+  if (h && Date.now() - h.at < 3e6) return h.p;
+  const p = (async () => {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&past_days=3&forecast_days=4&timezone=auto`, {signal: AbortSignal.timeout?.(8000)});
+    if (!r.ok) throw new Error('No forecast');
+    const s = await fetch('/api/health/weather', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({lat, lon, data: await r.json()})});
+    if (!s.ok) throw new Error('No forecast');
+    return s.json();
+  })().catch(() => { delete ownWx.got[k]; return null; });
+  ownWx.got[k] = {at: Date.now(), p};
+  return p;
+}
 async function loadPlan() {
   $('#tdShare').onclick = sharePlan;
   let p;
-  try { p = await api('/api/health/plan' + hereQ()); }
+  try { p = await api('/api/health/plan' + hereQ()); if (!p.days.length) p = (await browserWx(p.lat, p.lon))?.plan || p; }
   catch (e) {
     $('#tdDays').innerHTML = `<p class="hint" style="grid-column:1/-1">The forecast could not be loaded. ${esc(e.message)}</p>`;
     $('#tdSpray').innerHTML = ''; ['#tdDays', '#tdSpray'].forEach(i => $(i).removeAttribute('aria-busy')); renderWx({}); return;

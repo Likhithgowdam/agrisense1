@@ -293,3 +293,41 @@ def test_weather_follows_the_persons_own_position(client):
     assert client.get("/api/bot/status").json()["location"] == before
     client.post("/api/settings", json=before, headers=token(client))    # ...but staff can set it
     client.cookies.clear()
+
+
+def _forecast(hours=168, temp=22.0):
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime.now(timezone.utc).replace(tzinfo=None).replace(minute=0, second=0, microsecond=0) - timedelta(hours=72)
+    return dict(utc_offset_seconds=0, hourly=dict(
+        time=[(t0 + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M") for i in range(hours)],
+        temperature_2m=[temp] * hours, relative_humidity_2m=[95] * hours,
+        precipitation=[0.2] * hours, wind_speed_10m=[5.0] * hours))
+
+
+def test_browser_forecast_helps_only_its_sender(client, monkeypatch):
+    import urllib.request
+
+    def refused(*a, **k):
+        raise OSError("HTTP Error 429")
+    monkeypatch.setattr(urllib.request, "urlopen", refused)
+    q = "?lat=11.11&lon=76.76"
+    assert client.get("/api/health/plan" + q).json()["days"] == []
+    r = client.post("/api/health/weather", json=dict(lat=11.11, lon=76.76, data=_forecast()))
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert len(j["plan"]["days"]) == 3 and j["outlook"]["forecast"] and j["outlook"]["risks"]
+    check = dict(lat=11.11, lon=76.76, save="false", observations="white_growth")
+    assert "Open-Meteo" in client.post("/api/health/assess", data=dict(check, wx=j["id"])).json()["weather_source"]
+    # nobody else gets it, and it does not count for another place
+    assert "Open-Meteo" not in client.post("/api/health/assess", data=check).json()["weather_source"]
+    assert "Open-Meteo" not in client.post("/api/health/assess", data=dict(check, lat=14.0, wx=j["id"])).json()["weather_source"]
+    assert client.get("/api/health/plan" + q).json()["days"] == []
+
+
+def test_bad_browser_forecasts_are_refused(client):
+    old = _forecast()
+    old["hourly"]["time"] = [t.replace(t[:4], "2020") for t in old["hourly"]["time"]]
+    short = _forecast()
+    short["hourly"]["precipitation"] = [0]
+    for data in ({}, {"hourly": []}, _forecast(temp=900), _forecast(hours=5), old, short):
+        assert client.post("/api/health/weather", json=dict(lat=11, lon=76, data=data)).status_code == 400
